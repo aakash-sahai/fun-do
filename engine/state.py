@@ -1,1 +1,28 @@
-"""Reserved for engine.state; implementation pending."""
+from dataclasses import dataclass
+from enum import Enum
+from engine.randomizer import Selection
+
+class Phase(str, Enum):
+    NO_SESSION='NO_SESSION'
+    READY='READY'
+    SPINNING='SPINNING'
+    QUESTION_REVEALED='QUESTION_REVEALED'
+    RESPONDING='RESPONDING'
+    VOTING='VOTING'
+    ROUND_COMPLETE='ROUND_COMPLETE'
+
+@dataclass(frozen=True)
+class State:
+    phase: Phase = Phase.NO_SESSION
+    class_name: str = ''
+    period: str = ''
+    scores: tuple[tuple[str,int], ...] = ()
+    truth_sectors: int = 4
+    round_number: int = 0
+    selection: Selection | None = None
+    started: float = 0
+    revision: int = 0
+
+    @property
+    def leaderboard(self):
+        return tuple(sorted(self.scores, key=lambda x: (-x[1], x[0].casefold())))
