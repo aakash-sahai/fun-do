@@ -7,7 +7,7 @@ def build_countdown(controller, doc):
     panel = pn.Column(label, bar, visible=False)
     def update():
         timer = controller.state.timer
-        panel.visible = timer is not None
+        panel.visible = timer is not None and not timer.finished
         if timer is None: return
         now = controller.clock()
         seconds = timer.seconds(now)

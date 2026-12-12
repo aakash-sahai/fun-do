@@ -8,6 +8,7 @@ from ui.game.question_display import build_question_display
 from ui.game.leaderboard import build_leaderboard
 from ui.session_binding import bind
 from ui.game.countdown import build_countdown
+from ui.game.voting import build_vote_display
 
 
 def build_game(controller):
@@ -53,6 +54,13 @@ def build_game(controller):
         elif state.selection:
             draw(state)
             question.objects = [build_question_display(state.selection)]
+            if state.phase == Phase.VOTING:
+                question.append(build_vote_display(state))
+            elif state.phase == Phase.ROUND_COMPLETE:
+                if state.round_votes is not None:
+                    question.append(build_vote_display(state))
+                result = 'Teacher turn complete — no points' if state.selection.is_ghost else 'No score awarded' if state.round_score is None else f'Round score: {state.round_score:+d} points'
+                question.append(pn.pane.Str(result, styles={'font-size':'28px','font-weight':'bold'}))
     bind(controller,doc,render)
     wheel_row = pn.GridBox(
         *(pn.pane.Bokeh(w.figure, sizing_mode='scale_width', aspect_ratio=1)

@@ -19,6 +19,7 @@ def test_controller():
     c.configure(0); c.start('Class','2'); c.spin(); pending.pop()()
     s=c.state.selection.student
     assert row_color(c.state,s,True)==SELECTED
+    c.end_response()
     with pytest.raises(ValueError): c.complete_votes(8,0,0)
     with pytest.raises(ValueError): c.complete(float('nan'))
     c.complete_votes(1,0,2)

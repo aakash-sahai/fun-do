@@ -37,7 +37,7 @@ class SessionController:
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
-        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=0, selection=None, present=self.randomizer.students, round_labels=(), timer=None)
+        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=0, selection=None, present=self.randomizer.students, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def configure(self, n):
         self._require(Phase.NO_SESSION, Phase.READY)
@@ -56,7 +56,7 @@ class SessionController:
 
     def abort(self):
         self._require(Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING)
-        self._publish(phase=Phase.ROUND_COMPLETE, selection=None, round_labels=(), timer=None)
+        self._publish(phase=Phase.ROUND_COMPLETE, selection=None, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def spin(self):
         self._require(Phase.READY)
@@ -121,20 +121,45 @@ class SessionController:
         student = self.state.selection.student
         self._publish(phase=Phase.ROUND_COMPLETE, timer=None, scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
 
-    def complete_votes(self, up, neutral, down):
-        self._require(Phase.QUESTION_REVEALED, Phase.VOTING)
+    def preview_votes(self, up, neutral, down):
+        self._require(Phase.VOTING)
         selection = self.state.selection
         if selection.is_ghost:
             raise ValueError("Ghost cannot receive votes")
         if selection.student not in self.state.present:
             raise ValueError("Selected student is absent; abort round")
-        eligible = len(self.state.present) - 1
-        self.complete(normalized_score(selection.mode, up, neutral, down, eligible))
+        return normalized_score(selection.mode, up, neutral, down, self.state.eligible_voters)
+
+    def set_vote(self, index, count, *, selection=None):
+        self._require(Phase.VOTING)
+        if selection is not None and selection is not self.state.selection:
+            raise RuntimeError('Stale round')
+        if type(index) is not int or index not in range(3) or type(count) is not int or count < 0:
+            raise ValueError('Invalid vote count')
+        counts = list(self.state.draft_votes)
+        counts[index] = count
+        if tuple(counts) != self.state.draft_votes:
+            self._publish(draft_votes=tuple(counts))
+
+    def submit_draft(self, *, selection=None):
+        if selection is not None and selection is not self.state.selection:
+            raise RuntimeError('Stale round')
+        self.complete_votes(*self.state.draft_votes)
+
+    def complete_votes(self, up, neutral, down):
+        delta = self.preview_votes(up, neutral, down)
+        student = self.state.selection.student
+        self._publish(phase=Phase.ROUND_COMPLETE, timer=None, round_score=delta,
+                      round_votes=(up, neutral, down), draft_votes=(0,0,0), scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
+
+    def skip_scoring(self):
+        self._require(Phase.VOTING)
+        self._publish(phase=Phase.ROUND_COMPLETE, timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def advance(self):
         self._require(Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.READY, selection=None, round_labels=(), timer=None)
+        self._publish(phase=Phase.READY, selection=None, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def end(self):
         self._require(Phase.READY, Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, present=(), round_labels=(), timer=None)
+        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
