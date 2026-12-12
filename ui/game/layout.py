@@ -41,6 +41,9 @@ def build_game(controller):
         status.object = f'Round {state.round_number} | {state.phase.value}'
         if wheels[1].labels != tuple(mode_labels(state.truth_sectors)):
             wheels[1].set_labels(mode_labels(state.truth_sectors))
+        labels = state.wheel_labels if state.phase != Phase.NO_SESSION else r.students
+        if wheels[0].labels != labels:
+            wheels[0].set_labels(labels)
         board.objects = build_leaderboard(state)
         question.clear()
         if state.phase == Phase.SPINNING:

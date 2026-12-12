@@ -35,7 +35,7 @@ class SessionController:
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
-        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=0, selection=None)
+        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=0, selection=None, present=self.randomizer.students, round_labels=())
 
     def configure(self, n):
         self._require(Phase.NO_SESSION, Phase.READY)
@@ -43,11 +43,24 @@ class SessionController:
         if n != self.state.truth_sectors:
             self._publish(truth_sectors=n)
 
+    def set_present(self, students):
+        self._require(Phase.READY, Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING, Phase.ROUND_COMPLETE)
+        students = tuple(students)
+        if len(set(students)) != len(students) or not set(students) <= set(self.randomizer.students):
+            raise ValueError("Invalid attendance")
+        present = tuple(s for s in self.randomizer.students if s in students)
+        if present != self.state.present:
+            self._publish(present=present)
+
+    def abort(self):
+        self._require(Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING)
+        self._publish(phase=Phase.ROUND_COMPLETE, selection=None, round_labels=())
+
     def spin(self):
         self._require(Phase.READY)
-        selection = self.randomizer.select(self.state.truth_sectors)
+        selection = self.randomizer.select(self.state.truth_sectors, present=self.state.present)
         number = self.state.round_number+1
-        self._publish(phase=Phase.SPINNING, selection=selection, round_number=number, started=self.clock())
+        self._publish(phase=Phase.SPINNING, selection=selection, round_number=number, started=self.clock(), round_labels=self.state.wheel_labels)
         self.schedule(max(DURATIONS), lambda: self._reveal(number, selection))
 
     def _reveal(self, number, selection):
@@ -58,13 +71,16 @@ class SessionController:
         self._require(Phase.QUESTION_REVEALED)
         if type(delta) is not int:
             raise ValueError('Integer score required')
+        if self.state.selection.is_ghost:
+            self._publish(phase=Phase.ROUND_COMPLETE)
+            return
         student = self.state.selection.student
         self._publish(phase=Phase.ROUND_COMPLETE, scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
 
     def advance(self):
         self._require(Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.READY, selection=None)
+        self._publish(phase=Phase.READY, selection=None, round_labels=())
 
     def end(self):
         self._require(Phase.READY, Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0)
+        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, present=(), round_labels=())

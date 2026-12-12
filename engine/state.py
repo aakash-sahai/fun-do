@@ -22,6 +22,14 @@ class State:
     selection: Selection | None = None
     started: float = 0
     revision: int = 0
+    present: tuple[str, ...] = ()
+    round_labels: tuple[str, ...] = ()
+
+    @property
+    def wheel_labels(self):
+        if self.selection is not None:
+            return self.round_labels
+        return self.present + ("Ghost",) * max(0, 2-len(self.present))
 
     @property
     def leaderboard(self):

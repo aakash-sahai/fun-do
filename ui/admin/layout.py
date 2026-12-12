@@ -15,6 +15,8 @@ def build_admin(controller):
     error = pn.pane.Str('')
     board = pn.Column()
     question = pn.Column()
+    attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students), value=[])
+    attendance_status = pn.pane.Str("")
     updating = False
     def command(fn):
         try:
@@ -29,6 +31,13 @@ def build_admin(controller):
     start = button('Start session',lambda:controller.start(name.value,period.value))
     spin = button('Spin',controller.spin)
     complete = button('Record score / complete round',lambda:controller.complete(delta.value))
+    abort = button('Abort round',controller.abort)
+    all_present = button('Mark all present',lambda:controller.set_present(controller.randomizer.students))
+    all_absent = button('Mark all absent',lambda:controller.set_present(()))
+    def attendance_change(event):
+        if not updating:
+            command(lambda:controller.set_present(event.new))
+    attendance.param.watch(attendance_change,'value')
     advance = button('Next round',controller.advance)
     end = button('End session',controller.end)
     def change(event):
@@ -46,8 +55,17 @@ def build_admin(controller):
             odds.disabled = p not in (Phase.NO_SESSION,Phase.READY)
             odds.value = state.truth_sectors
             probability.object = f'Truth: {state.truth_sectors/8:.1%} | Dare: {(8-state.truth_sectors)/8:.1%}'
-            spin.disabled = p != Phase.READY
+            attendance.disabled = all_present.disabled = all_absent.disabled = p == Phase.NO_SESSION
+            attendance.value = list(state.present)
+            attendance_status.object = f"Present: {len(state.present)} | Absent: {len(state.scores)-len(state.present)}"
+            spin.disabled = p != Phase.READY or not state.present
+            abort.disabled = p not in (Phase.SPINNING, Phase.QUESTION_REVEALED)
             complete.disabled = delta.disabled = p != Phase.QUESTION_REVEALED
+            ghost = bool(state.selection and state.selection.is_ghost)
+            if ghost:
+                delta.value = 0
+                delta.disabled = True
+            complete.name = "Complete teacher turn" if ghost else "Record score / complete round"
             advance.disabled = p != Phase.ROUND_COMPLETE
             end.disabled = p not in (Phase.READY,Phase.ROUND_COMPLETE)
             if p == Phase.READY: delta.value = 0
@@ -55,6 +73,9 @@ def build_admin(controller):
             board.objects = build_leaderboard(state)
             question.objects = [build_question_display(state.selection)] if state.selection and p != Phase.SPINNING else []
         finally:
+            #attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students), value=[])
             updating = False
+    attendance_status = pn.pane.Str("")
+    updating = False
     bind(controller,pn.state.curdoc,render)
-    return pn.Column('# Teacher controls — M3',pn.Row(name,period,start),odds,probability,pn.Row(spin,delta,complete,advance,end),status,error,question,board)
+    return pn.Column('# Teacher controls — M4.1',pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,delta,complete,abort,advance,end),status,error,question,board)
