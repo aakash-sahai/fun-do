@@ -10,7 +10,7 @@ def build_admin(controller):
     period = pn.widgets.TextInput(name='Period',value='2')
     odds = pn.widgets.IntSlider(name='Truth sectors (out of 8)',start=0,end=8,value=controller.state.truth_sectors)
     probability = pn.pane.Str('')
-    delta = pn.widgets.IntInput(name='Temporary score change',value=0)
+    delta = pn.widgets.IntInput(name='Temporary score change',value=0,step=1)
     status = pn.pane.Str('')
     error = pn.pane.Str('')
     board = pn.Column()
@@ -73,9 +73,6 @@ def build_admin(controller):
             board.objects = build_leaderboard(state)
             question.objects = [build_question_display(state.selection)] if state.selection and p != Phase.SPINNING else []
         finally:
-            #attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students), value=[])
             updating = False
-    attendance_status = pn.pane.Str("")
-    updating = False
     bind(controller,pn.state.curdoc,render)
-    return pn.Column('# Teacher controls — M4.1',pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,delta,complete,abort,advance,end),status,error,question,board)
+    return pn.Column('# Teacher controls — M4.2',pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,delta,complete,abort,advance,end),status,error,question,board)

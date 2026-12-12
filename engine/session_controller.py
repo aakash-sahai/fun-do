@@ -1,6 +1,7 @@
 """In-memory authoritative state; schedule and commands run on server IOLoop."""
 from dataclasses import replace
 from time import monotonic
+from engine.scoring import normalized_score
 from engine.state import State, Phase
 from engine.randomizer import mode_labels
 
@@ -76,6 +77,16 @@ class SessionController:
             return
         student = self.state.selection.student
         self._publish(phase=Phase.ROUND_COMPLETE, scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
+
+    def complete_votes(self, up, neutral, down):
+        self._require(Phase.QUESTION_REVEALED)
+        selection = self.state.selection
+        if selection.is_ghost:
+            raise ValueError("Ghost cannot receive votes")
+        if selection.student not in self.state.present:
+            raise ValueError("Selected student is absent; abort round")
+        eligible = len(self.state.present) - 1
+        self.complete(normalized_score(selection.mode, up, neutral, down, eligible))
 
     def advance(self):
         self._require(Phase.ROUND_COMPLETE)
