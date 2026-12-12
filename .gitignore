@@ -221,3 +221,27 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project/MacOS specific
+.DS_Store
+
+# Runtime data and student records
+/data/**
+!/data/**/
+!/data/**/.gitkeep
+
+# Generated exports
+/exports/**
+!/exports/.gitkeep
+
+# SQLite databases and temporary files
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Python virtual environments
+.venv/
+venv/
