@@ -24,3 +24,11 @@ def test_spin(monkeypatch):
     assert selected_index(3,w.rotation)==2
     w.set_labels(['X','Y'])
     assert w.labels==('X','Y')
+
+
+def test_repeated_labels_have_stable_colors():
+    from ui.components.wheel import Wheel
+    w = Wheel(['Truth','Dare']*4, label_colors={'Truth':'#285e86','Dare':'#a65b32'})
+    assert list(w.source.data['color']) == ['#285e86','#a65b32']*4
+    w.set_labels(['Dare']*8)
+    assert list(w.source.data['color']) == ['#a65b32']*8
