@@ -10,7 +10,8 @@ COLORS = ['#285e86', '#397b62', '#a65b32', '#85639d', '#986e25', '#476e80']
 
 
 class Wheel:
-    def __init__(self, labels, *, title='Wheel', size=320):
+    def __init__(self, labels, *, title='Wheel', size=320, label_colors=None):
+        self.label_colors = dict(label_colors or {})
         self.rotation = 0.0
         self.spinning = False
         self._callback = None
@@ -41,7 +42,7 @@ class Wheel:
         starts = [self.rotation + i * width for i in range(len(self.labels))]
         mids = [a + width/2 for a in starts]
         angles = [a if math.cos(a) >= 0 else a + math.pi for a in mids]
-        self.source.data = dict(start=starts, end=[a+width for a in starts], x=[.62*math.cos(a) for a in mids], y=[.62*math.sin(a) for a in mids], angle=angles, label=list(self.labels), color=[COLORS[i % len(COLORS)] for i in range(len(starts))])
+        self.source.data = dict(start=starts, end=[a+width for a in starts], x=[.62*math.cos(a) for a in mids], y=[.62*math.sin(a) for a in mids], angle=angles, label=list(self.labels), color=[self.label_colors.get(label, COLORS[i % len(COLORS)]) for i, label in enumerate(self.labels)])
 
     def spin(self, document, *, index=None, duration=4.0, fps=30, on_complete=None):
         """Start asynchronous spin; callback receives (index, label)."""
