@@ -7,6 +7,7 @@ from ui.components.animation import target_rotation, rotation_at, TAU
 from ui.game.question_display import build_question_display
 from ui.game.leaderboard import build_leaderboard
 from ui.session_binding import bind
+from ui.game.countdown import build_countdown
 
 
 def build_game(controller):
@@ -58,7 +59,7 @@ def build_game(controller):
           for w in wheels),
         ncols=3, sizing_mode='stretch_width', margin=0,
     )
-    game_area = pn.Column(wheel_row, status, question,
+    game_area = pn.Column(wheel_row, status, build_countdown(controller,doc), question,
                           sizing_mode='stretch_width', min_width=0)
     body = pn.Row(game_area, board, sizing_mode='stretch_width')
     return pn.Column(header, body, sizing_mode='stretch_width')

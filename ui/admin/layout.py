@@ -1,6 +1,7 @@
 import panel as pn
 from engine.state import Phase
 from ui.session_binding import bind
+from ui.game.countdown import build_countdown
 from ui.game.leaderboard import build_leaderboard
 from ui.game.question_display import build_question_display
 
@@ -31,6 +32,11 @@ def build_admin(controller):
     start = button('Start session',lambda:controller.start(name.value,period.value))
     spin = button('Spin',controller.spin)
     complete = button('Record score / complete round',lambda:controller.complete(delta.value))
+    pause = button('Pause',controller.pause_timer)
+    resume = button('Resume',controller.resume_timer)
+    extend = button('Extend +30s',controller.extend_timer)
+    finish = button('End response',controller.end_response)
+    countdown = build_countdown(controller,pn.state.curdoc)
     abort = button('Abort round',controller.abort)
     all_present = button('Mark all present',lambda:controller.set_present(controller.randomizer.students))
     all_absent = button('Mark all absent',lambda:controller.set_present(()))
@@ -59,8 +65,12 @@ def build_admin(controller):
             attendance.value = list(state.present)
             attendance_status.object = f"Present: {len(state.present)} | Absent: {len(state.scores)-len(state.present)}"
             spin.disabled = p != Phase.READY or not state.present
-            abort.disabled = p not in (Phase.SPINNING, Phase.QUESTION_REVEALED)
-            complete.disabled = delta.disabled = p != Phase.QUESTION_REVEALED
+            abort.disabled = p not in (Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.VOTING)
+            complete.disabled = delta.disabled = p != Phase.VOTING
+            active = p == Phase.QUESTION_REVEALED and state.timer is not None and not state.timer.finished
+            pause.disabled = not active or state.timer.paused
+            resume.disabled = not active or not state.timer.paused
+            extend.disabled = finish.disabled = not active
             ghost = bool(state.selection and state.selection.is_ghost)
             if ghost:
                 delta.value = 0
@@ -75,4 +85,4 @@ def build_admin(controller):
         finally:
             updating = False
     bind(controller,pn.state.curdoc,render)
-    return pn.Column('# Teacher controls — M4.2',pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,delta,complete,abort,advance,end),status,error,question,board)
+    return pn.Column('# Teacher controls — M4.3',pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,delta,complete,abort,advance,end),status,error,countdown,pn.Row(pause,resume,extend,finish),question,board)

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from engine.randomizer import Selection
+from engine.timer import Countdown
 
 class Phase(str, Enum):
     NO_SESSION='NO_SESSION'
@@ -23,6 +24,7 @@ class State:
     started: float = 0
     revision: int = 0
     present: tuple[str, ...] = ()
+    timer: Countdown | None = None
     round_labels: tuple[str, ...] = ()
 
     @property
