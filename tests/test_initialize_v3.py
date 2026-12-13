@@ -830,18 +830,19 @@ def test_resume_failure_retry(tmp_path):
 
 
 @pytest.mark.parametrize('existing',[False,True])
-def test_truth_import_cli_v3(tmp_path,existing,capsys):
+def test_truth_import_cli_v4(tmp_path,existing,capsys):
     from engine.truth_bank_loader import write_template
     from database.import_truth import main
     path=tmp_path/'game.db'
     package=tmp_path/'truth.xlsx'
     write_template(package,sample=True)
     if existing:
-        initialize_v3(path)
+        from database.initialize_v4 import initialize_v4
+        initialize_v4(path)
     main([str(package),'--db',str(path)])
     assert 'Questions: 2' in capsys.readouterr().out
     with closing(connect(path)) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0]==3
+        assert conn.execute('PRAGMA user_version').fetchone()[0]==4
     engine=make_engine(path)
     try:
         data=load_startup(Database(engine),truth_bank_id='TRUTH_SENIORS')

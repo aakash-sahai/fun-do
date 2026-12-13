@@ -24,7 +24,7 @@ class SessionStore:
 
     def start(self,name,period,state,repeat_questions):
         data=self.master_data
-        with self.database.transaction() as tx:
+        with self.database.transaction(immediate=hasattr(self.database.models,'BankCatalog')) as tx:
             m=tx.models
             if tx.list(m.GameSession,filters={'status':'ACTIVE'}):
                 raise RuntimeError('An unfinished persistent session exists; recovery is not yet available')
@@ -33,8 +33,14 @@ class SessionStore:
                 raise ValueError('Inactive class')
             for key,mode in [(data.truth_id,'TRUTH'),(data.dare_id,'DARE')]:
                 bank=tx.require(m.QuestionBank,key)
-                if not bank.active or bank.mode!=mode:
+                available=bank.catalog.active if hasattr(m,'BankCatalog') else bank.active
+                if not available or bank.mode!=mode:
                     raise ValueError('Invalid session bank')
+                if hasattr(m,'BankCatalog'):
+                    if bank.bank_version!=bank.catalog.versions[-1].bank_version:
+                        raise ValueError('Selected bank version changed; restart application')
+                    if len(bank.items)!=len(bank.ordered_items) or [o.position for o in bank.ordered_items]!=list(range(1,len(bank.items)+1)):
+                        raise ValueError('Invalid bank order')
             roster=tx.list(m.ClassEnrollment,filters={'class_id':data.class_id,'active':1},
                            order_by=(m.ClassEnrollment.student_id,))
             names=tuple(e.student.display_name for e in roster)

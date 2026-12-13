@@ -18,7 +18,7 @@ class QuestionBankStore:
 
     def seed_builtin(self):
         """Both banks are seeded atomically; changed content gets a new version."""
-        with self.database.transaction() as tx:
+        with self.database.transaction(immediate=hasattr(self.database.models,'BankCatalog')) as tx:
             truth=self._seed(tx,'__builtin_truth__','Built-in Truth','TRUTH','School life',TRUTH)
             dare=self._seed(tx,'__builtin_dare__',DEMO_DARE_BANK.bank_name,'DARE',
                             DEMO_DARE_BANK.subject,DEMO_DARE_BANK.questions)
@@ -38,6 +38,11 @@ class QuestionBankStore:
         current=versions[0] if versions else None
         if current is not None and current.source_hash==digest:
             return current.bank_id
+        if hasattr(m,'BankCatalog'):
+            if tx.list(m.GameSession,filters={'status':'ACTIVE'}):
+                raise RuntimeError('Bank changes are locked during an active session')
+            if tx.get(m.BankCatalog,(external_id,mode)) is None:
+                tx.add(m.BankCatalog,external_bank_id=external_id,mode=mode)
         metadata=dict(name=name,subject=subject,source_hash=digest,
                       description=imported.bank.description if imported else None,
                       default_time_seconds=duration_seconds(imported.bank.default_time_minutes) if imported else None)
@@ -49,7 +54,7 @@ class QuestionBankStore:
             bank=tx.add(m.QuestionBank,external_bank_id=external_id,mode=mode,
                         bank_version=current.bank_version+1 if current else 1,**metadata)
             bank_id=bank.bank_id
-        for q in questions:
+        for position_in_bank,q in enumerate(questions,1):
             if q.mode.upper()!=mode:
                 raise ValueError('Question mode mismatch')
             values=dict(code=q.code,mode=mode,prompt=q.prompt,question_type='VERBAL')
@@ -69,6 +74,8 @@ class QuestionBankStore:
                        option_text=option,position=index,
                        is_correct=int(label==getattr(q,'correct_answer',None)))
             tx.add(m.QuestionBankItem,bank_id=bank_id,question_id=question_id,mode=mode)
+            if hasattr(m,'BankItemOrder'):
+                tx.add(m.BankItemOrder,bank_id=bank_id,question_id=question_id,position=position_in_bank)
             if imported is not None:
                 for position,(path,role) in enumerate(self._asset_roles(q,imported.assets),1):
                     tx.add(m.QuestionAsset,question_id=question_id,relative_path=path,
@@ -102,6 +109,9 @@ class QuestionBankStore:
             m=tx.models
             versions=tx.list(m.QuestionBank,filters={'external_bank_id':external_id,'mode':mode.upper()},
                              order_by=(m.QuestionBank.bank_version.desc(),))
+            if hasattr(m,'BankCatalog'):
+                catalog=tx.get(m.BankCatalog,(external_id,mode.upper()))
+                return versions[0].bank_id if versions and catalog and catalog.active else None
             if not versions or not versions[0].active:
                 return None
             return versions[0].bank_id
@@ -134,7 +144,9 @@ class QuestionBankStore:
         # Persist only referenced assets; unused ZIP entries are not bank content.
         paths={p for q in bank.questions for p,_ in self._asset_roles(q,loaded.assets)}
         loaded=LoadedBank(bank,MappingProxyType({p:loaded.assets[p] for p in paths}))
-        with self.database.transaction() as tx:
+        with self.database.transaction(immediate=hasattr(self.database.models,'BankCatalog')) as tx:
+            if hasattr(tx.models,'BankCatalog') and tx.list(tx.models.GameSession,filters={'status':'ACTIVE'}):
+                raise RuntimeError('Bank imports are locked during an active session')
             return self._seed(tx,bank.bank_id,bank.bank_name,mode,bank.subject,
                               bank.questions,imported=loaded)
 
@@ -142,10 +154,16 @@ class QuestionBankStore:
         m=tx.models
         result=[]
         assets={}
-        if not bank.active:
-            return (),assets
-        for item in tx.list(m.QuestionBankItem,filters={'bank_id':bank.bank_id},
-                            order_by=(m.QuestionBankItem.question_id,)):
+        if hasattr(m,'BankItemOrder'):
+            items=[o.item for o in bank.ordered_items]
+            if len(items)!=len(bank.items) or [o.position for o in bank.ordered_items]!=list(range(1,len(items)+1)):
+                raise ValueError('Invalid bank order')
+        else:
+            if not bank.active:
+                return (),assets
+            items=tx.list(m.QuestionBankItem,filters={'bank_id':bank.bank_id},
+                          order_by=(m.QuestionBankItem.question_id,))
+        for item in items:
             q=tx.require(m.Question,item.question_id)
             if not q.active:
                 continue

@@ -85,7 +85,7 @@ class Database:
         self._sessions = sessionmaker(bind=engine, expire_on_commit=False)
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, immediate=False):
         """Commit on normal exit, roll back on any exception.
 
         ORM objects should be consumed inside this context. Publish external
@@ -93,6 +93,8 @@ class Database:
         """
         try:
             with self._sessions.begin() as session:
+                if immediate:
+                    session.connection().exec_driver_sql('BEGIN IMMEDIATE')
                 yield UnitOfWork(session, self.models)
         except IntegrityError as exc:
             raise ConstraintViolation(str(exc.orig)) from exc

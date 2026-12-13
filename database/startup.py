@@ -19,8 +19,18 @@ def load_startup(database, *, truth_bank_id=None, dare_bank_id=None,
                  truth_package=None, dare_package=None):
     roster=RosterStore(database)
     banks=QuestionBankStore(database)
+    active=False
+    if hasattr(database.models,'BankCatalog'):
+        with database.transaction() as tx:
+            active=bool(tx.list(tx.models.GameSession,filters={'status':'ACTIVE'}))
+            if active and (truth_package is not None or dare_package is not None):
+                raise RuntimeError('Bank imports are locked during an active session')
     class_id=roster.seed_demo(STUDENTS)
-    truth_id,dare_id=banks.seed_builtin()
+    if active:
+        truth_id=banks.current_id('__builtin_truth__','TRUTH')
+        dare_id=banks.current_id('__builtin_dare__','DARE')
+    else:
+        truth_id,dare_id=banks.seed_builtin()
     if truth_package is not None:
         truth_id=banks.import_truth(truth_package)
     elif truth_bank_id is not None:

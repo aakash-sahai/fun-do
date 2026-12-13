@@ -43,11 +43,13 @@ class RosterStore:
 
     def seed_demo(self, names):
         """Seed only a new demo class; never overwrite an existing roster."""
-        with self.database.transaction() as tx:
+        with self.database.transaction(immediate=hasattr(self.database.models,'BankCatalog')) as tx:
             m=tx.models
             existing=tx.list(m.ClassRoom,filters={'class_name':'Demo','period':'Demo','academic_year':''})
             if existing:
                 return existing[0].class_id
+            if hasattr(m,'BankCatalog') and tx.list(m.GameSession,filters={'status':'ACTIVE'}):
+                raise RuntimeError('Roster seeding is locked during an active session')
             classroom=tx.add(m.ClassRoom,class_name='Demo',period='Demo')
             class_id=classroom.class_id
             for index,name in enumerate(names,1):

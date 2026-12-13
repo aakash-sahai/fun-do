@@ -16,7 +16,7 @@ def main():
     truth_group=parser.add_mutually_exclusive_group()
     truth_group.add_argument("--truth-bank", help="Import Truth XLSX or ZIP")
     truth_group.add_argument("--truth-bank-id", help="Existing external Truth Bank ID")
-    parser.add_argument("--db", type=Path, default=DB_PATH, help="Schema v3 settings database")
+    parser.add_argument("--db", type=Path, default=DB_PATH, help="Schema v4 settings database")
     args = parser.parse_args()
     try:
         if args.dare_bank:
@@ -26,12 +26,12 @@ def main():
             load_truth_bank(args.truth_bank)
     except BankImportError as exc:
         parser.exit(1, f"Invalid question bank:\n{exc}\n")
-    from database.initialize_v3 import initialize_v3
+    from database.initialize_v4 import initialize_v4
     from database.connection import make_engine
     from database.repository import Database
     from database.settings import SettingsStore
     try:
-        initialize_v3(args.db)
+        initialize_v4(args.db)
     except (RuntimeError, OSError) as exc:
         parser.exit(1, f'Database initialization failed: {exc}\n')
     engine = make_engine(args.db)
