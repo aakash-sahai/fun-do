@@ -17,7 +17,7 @@ def build_admin(controller):
     vote_selection = None
     status = pn.pane.Str('')
     error = pn.pane.Str('')
-    board = pn.Column()
+    board = pn.Column(width=250, min_width=250, sizing_mode="stretch_height")
     question = pn.Column()
     attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students), value=[])
     attendance_status = pn.pane.Str("")
@@ -108,4 +108,6 @@ def build_admin(controller):
         finally:
             updating = False
     bind(controller,pn.state.curdoc,render)
-    return pn.Column('# Teacher controls — M4.4.1',pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance,end),status,error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel,board)
+    controls = pn.Column(pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance,end),status,error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
+    body = pn.Row(controls, board, sizing_mode="stretch_width")
+    return pn.Column('# Teacher controls — M4.4.2', body, sizing_mode="stretch_width")
