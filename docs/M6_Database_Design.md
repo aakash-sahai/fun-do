@@ -131,3 +131,6 @@ Vote registration reads the leaderboard view inside the same write transaction a
 
 ### M6.5.4 duplicate and stale submission protection
 Existing controller phase guards and database round lifecycle/primary key reject repeated registration. Admin class-voting controls are recreated per selection and submit/skip callbacks capture that selection, rather than resolving a mutable current selection at event delivery. Vote inputs are likewise recreated and stale input events ignored. Existing error alert and transaction rollback preserve drafts for retry. Regression cases cover duplicate controller/store submission, stale selection in a later round, and insertion failure followed by one successful registration. No schema changes. Single IOLoop command serialization remains assumed.
+
+### M6.5.5 end-to-end scoring verification
+A consolidated real SQLite lifecycle test covers Truth +63 with changed attendance, draft retention after injected registration failure, retry and duplicate rejection, Dare -25 and registered zero with partial participation, teacher neutral Truth +50, Ghost completion, absent selected student rejection and skip, leaderboard parity and diagnostics audit throughout, reopen and new session isolation. No production changes. The deferred M6.5.2 Truth +63 browser check remains required for final acceptance.

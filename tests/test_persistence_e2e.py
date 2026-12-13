@@ -180,3 +180,114 @@ def test_reopen_interrupted_session(tmp_path,phase):
         audit(db)
     finally:
         engine.dispose()
+
+
+def test_scoring_lifecycle_end_to_end(tmp_path):
+    from database.diagnostics import report
+    from database.repository import ConstraintViolation
+    path=initialize_v2(tmp_path/'scoring.db')
+    engine=make_engine(path)
+    expected=[]
+    try:
+        db=Database(engine)
+        data=load_startup(db)
+        c,now,callbacks=make_controller(db,data)
+        students=data.randomizer.students
+        c.start('APPC','2')
+        sid=c.session_id
+        totals=dict.fromkeys(students,0)
+
+        def begin(sectors,present,ghost=False):
+            if c.state.phase==Phase.ROUND_COMPLETE:
+                c.advance()
+            c.configure(sectors)
+            c.set_present(present)
+            c.randomizer.rng.ghost=ghost
+            c.spin()
+            callbacks[-1]()
+            c.end_response()
+            return c.round_id
+
+        def verify(key,phase,counts=None,delta=None,source=None,eligible=None):
+            with db.transaction() as tx:
+                m=tx.models
+                row=tx.require(m.GameRound,key)
+                assert row.phase==phase
+                assert (row.draft_up_count,row.draft_neutral_count,row.draft_down_count)==(0,0,0)
+                vote=tx.get(m.RoundVote,key)
+                if counts is None:
+                    assert vote is None
+                else:
+                    assert (vote.up_count,vote.neutral_count,vote.down_count)==counts
+                    assert (vote.score_delta,vote.evaluation_source,vote.eligible_voters)==(delta,source,eligible)
+                    totals[c.state.selection.student]+=delta
+                assert dict(c.state.scores)==totals
+                assert dict(c.session_store.leaderboard(sid))==totals
+            expected.append((key,phase,delta))
+            assert report(path)[1]
+
+        key=begin(8,students)
+        c.set_present(students[:5])
+        for i,n in enumerate((2,1,1)):
+            c.set_vote(i,n)
+        old=c.state
+        with db.engine.begin() as conn:
+            conn.execute(text("CREATE TRIGGER reject_score BEFORE INSERT ON round_votes BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+        with pytest.raises(ConstraintViolation):
+            c.submit_draft(selection=old.selection)
+        assert c.state is old
+        with db.transaction() as tx:
+            row=tx.require(tx.models.GameRound,key)
+            assert (row.phase,row.draft_up_count,row.draft_neutral_count,row.draft_down_count)==('VOTING',2,1,1)
+            assert tx.get(tx.models.RoundVote,key) is None
+        assert report(path)[1]
+        with db.engine.begin() as conn:
+            conn.execute(text('DROP TRIGGER reject_score'))
+        c.submit_draft(selection=old.selection)
+        with pytest.raises(RuntimeError):
+            c.submit_draft(selection=old.selection)
+        verify(key,'SCORED',(2,1,1),63,'CLASS',4)
+
+        key=begin(0,students)
+        c.complete_votes(1,1,2)
+        verify(key,'SCORED',(1,1,2),-25,'CLASS',len(students)-1)
+        key=begin(0,students)
+        c.complete_votes(1,0,1)
+        verify(key,'SCORED',(1,0,1),0,'CLASS',len(students)-1)
+        key=begin(8,students[:1])
+        c.evaluate_single_player(1,selection=c.state.selection)
+        verify(key,'SCORED',(0,1,0),50,'TEACHER',1)
+        key=begin(0,students[:1],ghost=True)
+        verify(key,'GHOST_COMPLETE')
+        key=begin(0,students)
+        c.set_vote(0,1)
+        c.set_present(students[1:])
+        with pytest.raises(ValueError):
+            c.submit_draft()
+        c.skip_scoring()
+        verify(key,'SKIPPED')
+        c.end()
+        assert report(path)[1]
+    finally:
+        engine.dispose()
+    engine=make_engine(path)
+    try:
+        db=Database(engine)
+        data=load_startup(db)
+        c,now,callbacks=make_controller(db,data)
+        assert c.unfinished_session is None
+        assert dict(c.session_store.leaderboard(sid))==totals
+        with db.transaction() as tx:
+            m=tx.models
+            session=tx.require(m.GameSession,sid)
+            assert session.status=='ENDED' and session.next_round_number==7
+            for key,phase,delta in expected:
+                assert tx.require(m.GameRound,key).phase==phase
+                vote=tx.get(m.RoundVote,key)
+                assert (None if vote is None else vote.score_delta)==delta
+        c.start('APPC','3')
+        assert all(v==0 for _,v in c.state.scores)
+        c.end()
+        assert report(path)[1]
+    finally:
+        engine.dispose()
