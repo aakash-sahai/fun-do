@@ -146,3 +146,6 @@ Active-session configuration writes update runtime and global settings in one tr
 
 ### M6.6.4 — READY recovery
 `SessionController.recover_ready(session_id)` explicitly restores a validated READY session using historical internal bank IDs and participant snapshots. Startup context is retained and restored on end. No new session or round is created. UI wiring and question repetition history replay remain deferred; do not expose this programmatic method as a production resume control yet. Single-server ownership remains assumed.
+
+### M6.6.5 — Interrupted spin
+`recover_spin(session_id)` restores the persisted selection, validates all question fields (normalizing numeric Decimal minute representation), commits reveal and a fresh deadline using the saved effective seconds, publishes QUESTION_REVEALED and schedules one countdown. No spin replay or new round. Full prior repetition replay and UI integration remain deferred.

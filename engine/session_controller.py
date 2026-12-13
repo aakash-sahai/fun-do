@@ -1,5 +1,6 @@
 """Live session state; persistent scores derive from the database. Commands run on server IOLoop."""
 from dataclasses import replace
+import json
 from time import monotonic
 from datetime import datetime, timezone, timedelta
 from engine.timer import Countdown
@@ -57,6 +58,12 @@ class SessionController:
         self._publish()
 
     def recover_ready(self, session_id):
+        return self._recover(session_id, 'READY')
+
+    def recover_spin(self, session_id):
+        return self._recover(session_id, 'SPINNING')
+
+    def _recover(self, session_id, expected_phase):
         """Explicit programmatic recovery; UI integration follows in M6.6.9."""
         self._require(Phase.NO_SESSION)
         if self.session_store is None or self.unfinished_session is None or self.unfinished_session[0]!=session_id:
@@ -65,8 +72,8 @@ class SessionController:
         from database.startup import load_recovered
         database=self.session_store.database
         snapshot=read_snapshot(database.engine.url.database)
-        if snapshot is None or snapshot.session['session_id']!=session_id or snapshot.phase!='READY':
-            raise RuntimeError('Only READY sessions can be recovered in this increment')
+        if snapshot is None or snapshot.session['session_id']!=session_id or snapshot.phase!=expected_phase:
+            raise RuntimeError(f'Only {expected_phase} sessions can be recovered by this command')
         data=load_recovered(database,snapshot)
         session=snapshot.session
         runtime=snapshot.runtime
@@ -79,16 +86,36 @@ class SessionController:
             dare_duration=runtime['dare_seconds'],override_dare_duration=bool(runtime['override_dare']),
             selection=None,student_revealed=False,round_labels=(),timer=None,
             round_score=None,round_votes=None,draft_votes=(0,0,0))
+        round_id=None
+        timer=None
+        if expected_phase=='SPINNING':
+            from database.recovery import restore_selection
+            row=snapshot.rounds[-1].record
+            selection=restore_selection(data,row)
+            round_id=row['round_id']
+            duration=row['effective_seconds']
+            now=self.wall_clock()
+            timer=Countdown(duration,self.clock()+duration)
+            changes.update(phase=Phase.QUESTION_REVEALED,round_number=row['round_number'],
+                selection=selection,student_revealed=True,timer=timer,
+                round_labels=tuple(json.loads(row['wheel_labels_json'])))
+            if not session['repeat_questions']:
+                data.randomizer.mark_revealed(selection)
         if read_snapshot(database.engine.url.database)!=snapshot:
             raise RuntimeError('Recovery snapshot changed; retry')
+        if timer is not None:
+            self.session_store.save_timer(round_id,timer.total,
+                (now+timedelta(seconds=timer.total)).isoformat(),None,revealed_at=now.isoformat())
         self._startup_context=(self.session_store.master_data,self.randomizer,self.repeat_questions,
             self.state.truth_sectors,self.state.truth_duration,self.state.dare_duration,self.state.override_dare_duration)
         self._use_master_data(data)
         self.repeat_questions=bool(session['repeat_questions'])
         self.session_id=session_id
-        self.round_id=None
+        self.round_id=round_id
         self.unfinished_session=None
         self._publish(**changes)
+        if timer is not None:
+            self.schedule(max(0,timer.deadline-self.clock()),lambda: self._expire(timer))
 
     def _use_master_data(self,data):
         self.master_data=data

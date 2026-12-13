@@ -140,5 +140,31 @@ def main(argv=None):
         print(f'RECOVERY VALID: session {snapshot.session["session_id"]} | {snapshot.phase} | rounds {len(snapshot.rounds)} | acknowledged {snapshot.runtime["last_acknowledged_round"]}')
     return 0
 
+
+
+def restore_selection(data, row):
+    """Validate every serialized question field against the historical bank."""
+    from dataclasses import asdict
+    from decimal import Decimal
+    from engine.randomizer import Selection
+    from database.sessions import _snapshot_default
+    mode=row['mode'].title()
+    saved=json.loads(row['question_snapshot_json'])
+    matches=[q for q in data.randomizer.banks[mode] if q.code==saved.get('code')]
+    require(len(matches)==1,'Historical question missing')
+    question=matches[0]
+    expected=json.loads(json.dumps(asdict(question),default=_snapshot_default))
+    # Decimal minute strings and numeric minutes represent the same duration.
+    if expected.get('time_minutes') is not None and saved.get('time_minutes') is not None:
+        try:
+            require(Decimal(str(expected['time_minutes']))==Decimal(str(saved['time_minutes'])),'Question duration mismatch')
+        except ArithmeticError as exc:
+            raise RecoveryError('Invalid question duration') from exc
+        expected['time_minutes']=saved['time_minutes']
+    require(expected==saved,'Full question snapshot mismatch')
+    labels=json.loads(row['wheel_labels_json'])
+    return Selection(labels[row['student_index']],mode,question,row['student_index'],
+                     row['mode_index'],row['question_slot'],bool(row['is_ghost']))
+
 if __name__=='__main__':
     raise SystemExit(main())

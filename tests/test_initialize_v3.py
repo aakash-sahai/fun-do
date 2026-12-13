@@ -286,3 +286,80 @@ def test_recover_ready_historical_bank(tmp_path):
         assert restored.loaded_dare_bank==startup.dare
     finally:
         engine.dispose()
+
+
+def test_recover_spin_preserves_selection(tmp_path):
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.configure(8)
+        c.configure_timers(2,4,True)
+        c.spin()
+        original=c.state.selection
+        key=c.round_id
+        c.set_present(c.state.present[1:])
+        data=load_startup(db)
+        scheduled=[]
+        restored=SessionController(data.randomizer,lambda *args:scheduled.append(args),
+                                   session_store=SessionStore(db,data))
+        restored.recover_spin(c.session_id)
+        assert restored.state.selection==original
+        assert restored.round_id==key
+        assert restored.state.present==c.state.present
+        assert restored.state.round_labels==c.state.round_labels
+        assert restored.state.phase.value=='QUESTION_REVEALED'
+        assert restored.state.timer.total==120
+        assert len(scheduled)==1
+        snapshot=read_snapshot(path)
+        assert snapshot.phase=='RESPONDING' and len(snapshot.rounds)==1
+        assert snapshot.rounds[0].record['round_id']==key
+        with pytest.raises(RuntimeError):
+            restored.recover_spin(c.session_id)
+    finally:
+        engine.dispose()
+
+def test_recover_spin_write_failure(tmp_path):
+    from database.repository import ConstraintViolation
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.spin()
+        data=load_startup(db)
+        scheduled=[]
+        restored=SessionController(data.randomizer,lambda *args:scheduled.append(args),
+                                   session_store=SessionStore(db,data))
+        old=restored.state
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TRIGGER fail_reveal BEFORE UPDATE ON game_rounds BEGIN SELECT RAISE(ABORT,'failure'); END")
+        with pytest.raises(ConstraintViolation):
+            restored.recover_spin(c.session_id)
+        assert restored.state is old and restored.session_id is None
+        assert restored.session_store.master_data is data and not scheduled
+        assert read_snapshot(path).phase=='SPINNING'
+        with engine.begin() as conn:
+            conn.exec_driver_sql('DROP TRIGGER fail_reveal')
+        restored.recover_spin(c.session_id)
+        assert read_snapshot(path).phase=='RESPONDING'
+    finally:
+        engine.dispose()
+
+def test_recover_spin_rejects_full_snapshot_mismatch(tmp_path):
+    from database.recovery import RecoveryError
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.configure(0)
+        c.spin()
+        with engine.begin() as conn:
+            conn.exec_driver_sql('DROP TRIGGER frozen_round_selection')
+            conn.exec_driver_sql("UPDATE game_rounds SET question_snapshot_json=json_set(question_snapshot_json,'$.correct_answer','tampered')")
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:None,session_store=SessionStore(db,data))
+        old=restored.state
+        with pytest.raises(RecoveryError,match='Full question snapshot'):
+            restored.recover_spin(c.session_id)
+        assert restored.state is old and restored.session_id is None
+    finally:
+        engine.dispose()
