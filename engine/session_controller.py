@@ -160,6 +160,14 @@ class SessionController:
         if tuple(counts) != self.state.draft_votes:
             self._publish(draft_votes=tuple(counts))
 
+    def evaluate_single_player(self, index, *, selection):
+        self._require(Phase.VOTING)
+        if selection is not self.state.selection or not self.state.teacher_evaluation:
+            raise RuntimeError("Teacher evaluation is not available for this round")
+        if type(index) is not int or index not in range(3):
+            raise ValueError("Invalid evaluation")
+        self.complete_votes(*(int(i == index) for i in range(3)))
+
     def submit_draft(self, *, selection=None):
         if selection is not None and selection is not self.state.selection:
             raise RuntimeError('Stale round')

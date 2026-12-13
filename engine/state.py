@@ -37,10 +37,15 @@ class State:
     round_votes: tuple[int, int, int] | None = None
 
     @property
+    def teacher_evaluation(self):
+        return bool(self.selection and not self.selection.is_ghost
+                    and self.present == (self.selection.student,))
+
+    @property
     def eligible_voters(self):
         if not self.selection or self.selection.is_ghost:
             return 0
-        return len(self.present) - int(self.selection.student in self.present)
+        return 1 if self.teacher_evaluation else len(self.present) - int(self.selection.student in self.present)
 
     @property
     def wheel_labels(self):

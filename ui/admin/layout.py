@@ -110,7 +110,17 @@ def build_admin(controller):
             for w, count in zip(votes, state.draft_votes):
                 w.value = count
             preview()
-            if p == Phase.VOTING:
+            if p == Phase.VOTING and state.teacher_evaluation:
+                complete.visible = False
+                weights = (100, 50, 0) if state.selection.mode == 'Truth' else (100, 0, -100)
+                labels = ('👍 Thumbs up', 'Neutral / sideways', '👎 Thumbs down')
+                def evaluation_button(index, selected):
+                    return button(f'{labels[index]} ({weights[index]:+d})',
+                                  lambda: controller.evaluate_single_player(index, selection=selected))
+                vote_visual.objects = [pn.pane.Markdown('## Teacher Evaluation — Single player'),
+                                       pn.Row(*(evaluation_button(i, state.selection) for i in range(3)))]
+            elif p == Phase.VOTING:
+                complete.visible = True
                 vote_visual.objects = [build_vote_display(state, inputs=votes)]
             else:
                 vote_visual.clear()

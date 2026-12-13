@@ -7,6 +7,14 @@ from engine.scoring import normalized_score
 
 def build_vote_display(state, inputs=None):
     final = state.phase == Phase.ROUND_COMPLETE
+    if state.teacher_evaluation:
+        if final:
+            message = f'Round score awarded: {state.round_score:+d}'
+        else:
+            message = 'Waiting for teacher evaluation.'
+        return pn.Column(pn.pane.Markdown('## Teacher Evaluation'),
+                         pn.pane.Str(message, styles={'font-size':'26px','font-weight':'bold'}),
+                         sizing_mode='stretch_width')
     counts = state.round_votes if final else state.draft_votes
     total = sum(counts)
     colors = ('#4C9A62', '#D6B44C', '#C65D63')
