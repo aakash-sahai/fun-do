@@ -2,6 +2,13 @@
 from datetime import datetime, timezone
 from dataclasses import asdict
 import json
+from decimal import Decimal
+
+
+def _snapshot_default(value):
+    if isinstance(value, Decimal):
+        return str(value)
+    raise TypeError(f'Unsupported question snapshot value: {type(value).__name__}')
 
 class SessionStore:
     def __init__(self,database,master_data):
@@ -110,7 +117,7 @@ class SessionStore:
             row=tx.add(m.GameRound,session_id=session_id,round_number=state.round_number,
                 student_id=student_id,is_ghost=int(selection.is_ghost),mode=mode,
                 bank_id=bank_id,question_id=matches[0],
-                question_snapshot_json=json.dumps(asdict(selection.question),ensure_ascii=False),
+                question_snapshot_json=json.dumps(asdict(selection.question),ensure_ascii=False,default=_snapshot_default),
                 effective_seconds=seconds,timer_total_seconds=seconds,timer_source=source,
                 student_index=selection.student_index,mode_index=selection.mode_index,
                 question_slot=selection.question_slot,wheel_labels_json=json.dumps(state.wheel_labels),

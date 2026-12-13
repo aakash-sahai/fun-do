@@ -105,3 +105,5 @@ Controller maps the existing unique display names to startup student IDs and per
 
 ### M6.4.3 round selection
 Persist selection, question dataclass JSON, immutable bank reference, wheel indices, duration/source and selection attendance (SQL trigger) before SPINNING; increment next round number atomically. Minimal lifecycle transitions and actual vote registration are included to avoid leaving open rounds or misrepresenting scored rounds between increments. Abandonment skips open rounds atomically. Timer deadlines, extensions, draft votes and recovery remain deferred. No migration.
+
+M6.4.3a: Decimal question snapshot values are encoded as exact decimal strings; effective duration remains integer seconds. Recovery must decode the duration string explicitly. Unsupported types still fail serialization.

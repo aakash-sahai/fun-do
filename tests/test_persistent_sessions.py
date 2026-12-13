@@ -241,3 +241,25 @@ def test_round_insert_failure_does_not_publish(setup):
     assert c.round_id is None
     with db.transaction() as tx:
         assert tx.require(tx.models.GameSession,c.session_id).next_round_number==1
+
+def test_imported_dare_round_decimal_duration(setup):
+    import json
+    from decimal import Decimal
+    from pathlib import Path
+    from dataclasses import replace
+    from engine.randomizer import Randomizer
+    db,_=setup
+    data=load_startup(db,dare_package=Path('tests/fixtures/APPC_Sample_QB.zip'))
+    question=replace(data.randomizer.banks['Dare'][0],time_minutes=Decimal('1.25'))
+    data=replace(data,randomizer=Randomizer(data.randomizer.students,
+        data.randomizer.banks['Truth'],(question,)))
+    c=controller(db,data)
+    c.start('APPC','2')
+    c.configure(0)
+    c.spin()
+    with db.transaction() as tx:
+        r=tx.require(tx.models.GameRound,c.round_id)
+        assert json.loads(r.question_snapshot_json)['time_minutes']=='1.25'
+        assert r.effective_seconds==75 and r.timer_source=='QUESTION'
+    c.abort()
+    c.end()
