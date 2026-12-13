@@ -30,9 +30,9 @@ def test_single_student(index):
     assert c.state.round_labels == (STUDENTS[0],'Ghost')
     p.pop()(); c.end_response()
     if not index:
-        with pytest.raises(ValueError): c.complete_votes(1,0,0)
-        c.skip_scoring()
-    assert sum(dict(c.state.scores).values()) == 0
+        assert c.state.teacher_evaluation
+        c.evaluate_single_player(0, selection=c.state.selection)
+    assert sum(dict(c.state.scores).values()) == (0 if index else 100)
     assert sum(row[3] for row in leaderboard_rows(c.state)) == (0 if index else 1)
 
 def test_frozen_wheel_and_return():

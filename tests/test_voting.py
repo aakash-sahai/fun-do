@@ -25,9 +25,12 @@ def test_preview_and_submit(game):
 
 def test_attendance(game):
     game.end_response(); s=game.state.selection.student
-    game.set_present((s,)); assert game.state.eligible_voters==0
-    with pytest.raises(ValueError): game.complete_votes(1,0,0)
+    game.set_present((s,)); assert game.state.eligible_voters==1
+    assert game.state.teacher_evaluation
+    assert game.preview_votes(1,0,0)==100
+    with pytest.raises(ValueError): game.complete_votes(2,0,0)
     game.set_present(tuple(x for x in STUDENTS if x!=s))
+    assert not game.state.teacher_evaluation
     with pytest.raises(ValueError): game.complete_votes(1,0,0)
     game.abort(); assert sum(dict(game.state.scores).values())==0
 
