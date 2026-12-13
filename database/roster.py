@@ -32,6 +32,36 @@ class RosterStudent:
     display_name: str
     external_id: str | None
 
+@dataclass(frozen=True)
+class StudentRecord:
+    student_id: int
+    display_name: str
+    external_id: str | None
+    first_name: str | None
+    last_name: str | None
+
+def _student(row):
+    return StudentRecord(row.student_id,row.display_name,row.external_id,row.first_name,row.last_name)
+
+def _student_fields(display_name, external_id, first_name, last_name):
+    if not isinstance(display_name,str) or not display_name.strip():
+        raise ValueError('Student display name is required')
+    fields=dict(display_name=display_name.strip())
+    for key,value in (('external_id',external_id),('first_name',first_name),('last_name',last_name)):
+        if value is not None and not isinstance(value,str):
+            raise ValueError(f'{key} must be text or None')
+        fields[key]=value.strip() or None if value is not None else None
+    return fields
+
+def _validate_student_label(tx, student_id, display_name):
+    m=tx.models
+    for enrollment in tx.list(m.ClassEnrollment,filters={'student_id':student_id,'active':1}):
+        if not tx.require(m.ClassRoom,enrollment.class_id).active:
+            continue
+        for peer in tx.list(m.ClassEnrollment,filters={'class_id':enrollment.class_id,'active':1}):
+            if peer.student_id!=student_id and peer.student.display_name==display_name:
+                raise ValueError('Classroom display names must be unique')
+
 class RosterStore:
     def __init__(self, database):
         self.database = database
@@ -87,8 +117,41 @@ class RosterStore:
 
     def create_student(self, display_name, *, external_id=None, first_name=None, last_name=None):
         with management_transaction(self.database) as tx:
-            return tx.add(tx.models.Student,display_name=display_name.strip(),external_id=external_id,
-                          first_name=first_name,last_name=last_name).student_id
+            fields=_student_fields(display_name,external_id,first_name,last_name)
+            if hasattr(tx.models,'BankCatalog') and (fields['external_id'] or '').startswith('__demo__:'):
+                raise ValueError('Demo external IDs are reserved')
+            return tx.add(tx.models.Student,**fields).student_id
+
+    def get_student(self, student_id):
+        with self.database.transaction() as tx:
+            return _student(tx.require(tx.models.Student,student_id))
+
+    def search_students(self, query=''):
+        if not isinstance(query,str):
+            raise ValueError('Search query must be text')
+        query=query.strip().casefold()
+        with self.database.transaction() as tx:
+            rows=tx.list(tx.models.Student)
+            matches=[_student(row) for row in rows if any(
+                query in (value or '').casefold() for value in
+                (row.display_name,row.external_id,row.first_name,row.last_name))]
+            return tuple(sorted(matches,key=lambda s:(s.display_name.casefold(),s.student_id)))
+
+    def edit_student(self, student_id, **changes):
+        allowed={'display_name','external_id','first_name','last_name'}
+        if not changes or changes.keys()-allowed:
+            raise ValueError('Provide valid student fields to edit')
+        with management_transaction(self.database) as tx:
+            model=tx.models.Student
+            row=tx.require(model,student_id)
+            fields=_student_fields(**{key:changes.get(key,getattr(row,key)) for key in allowed})
+            if hasattr(tx.models,'BankCatalog'):
+                if (row.external_id or '').startswith('__demo__:'):
+                    raise ValueError('Demo student identity is reserved until session selection is available')
+                if (fields['external_id'] or '').startswith('__demo__:'):
+                    raise ValueError('Demo external IDs are reserved')
+                _validate_student_label(tx,student_id,fields['display_name'])
+            return _student(tx.update(model,student_id,**fields))
 
     def enroll(self, class_id, student_id, *, active=True):
         if type(active) is not bool:
