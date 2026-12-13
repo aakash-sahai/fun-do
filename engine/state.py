@@ -28,6 +28,10 @@ class State:
     timer: Countdown | None = None
     round_labels: tuple[str, ...] = ()
 
+    truth_duration: int = 60
+    dare_duration: int = 180
+    override_dare_duration: bool = False
+
     draft_votes: tuple[int, int, int] = (0, 0, 0)
     round_score: int | None = None
     round_votes: tuple[int, int, int] | None = None

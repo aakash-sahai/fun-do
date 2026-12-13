@@ -2,6 +2,7 @@
 from dataclasses import replace
 from time import monotonic
 from engine.timer import Countdown
+from engine.question_bank import duration_seconds
 from engine.scoring import normalized_score
 from engine.state import State, Phase
 from engine.randomizer import mode_labels
@@ -45,6 +46,29 @@ class SessionController:
         if n != self.state.truth_sectors:
             self._publish(truth_sectors=n)
 
+    def configure_timers(self, truth_minutes, dare_minutes, override=False):
+        self._require(Phase.NO_SESSION, Phase.READY, Phase.ROUND_COMPLETE)
+        truth = duration_seconds(truth_minutes)
+        dare = duration_seconds(dare_minutes)
+        if truth is None or dare is None or type(override) is not bool:
+            raise ValueError("Both durations and a boolean override are required")
+        if (truth, dare, override) != (self.state.truth_duration, self.state.dare_duration, self.state.override_dare_duration):
+            self._publish(truth_duration=truth, dare_duration=dare, override_dare_duration=override)
+
+    def response_duration(self, selection):
+        if selection.mode == "Truth":
+            return self.state.truth_duration
+        if not self.state.override_dare_duration:
+            question_time = duration_seconds(getattr(selection.question, "time_minutes", None))
+            if question_time is not None:
+                return question_time
+            loaded = getattr(self, "loaded_dare_bank", None)
+            if loaded is not None:
+                bank_time = duration_seconds(loaded.bank.default_time_minutes)
+                if bank_time is not None:
+                    return bank_time
+        return self.state.dare_duration
+
     def set_present(self, students):
         self._require(Phase.READY, Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING, Phase.ROUND_COMPLETE)
         students = tuple(students)
@@ -72,7 +96,7 @@ class SessionController:
 
     def _reveal(self, number, selection):
         if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
-            duration = 60 if selection.mode == "Truth" else 180
+            duration = self.response_duration(selection)
             self._set_timer(Countdown(duration, self.clock()+duration), phase=Phase.QUESTION_REVEALED, student_revealed=True)
 
     def _set_timer(self, timer, **changes):

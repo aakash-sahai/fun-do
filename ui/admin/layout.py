@@ -5,6 +5,7 @@ from ui.game.countdown import build_countdown
 from ui.game.leaderboard import build_leaderboard
 from ui.game.question_display import build_question_display
 from ui.admin.answer_key import build_answer_key
+from ui.admin.timer_settings import build_timer_settings
 from ui.game.voting import build_vote_display
 from ui.components.header import build_header, update_header
 
@@ -35,6 +36,7 @@ def build_admin(controller):
         b = pn.widgets.Button(name=label,button_type='primary')
         b.on_click(lambda event: command(fn))
         return b
+    timer_settings, render_timer_settings = build_timer_settings(controller, command)
     def toggle_session():
         if controller.state.phase == Phase.NO_SESSION:
             controller.start(name.value, period.value)
@@ -86,6 +88,7 @@ def build_admin(controller):
         updating = True
         try:
             p = state.phase
+            render_timer_settings(state)
             name.disabled = period.disabled = p != Phase.NO_SESSION
             start.name = "START SESSION" if p == Phase.NO_SESSION else "STOP SESSION"
             start.button_type = "success" if p == Phase.NO_SESSION else "danger"
@@ -129,6 +132,6 @@ def build_admin(controller):
         finally:
             updating = False
     bind(controller,pn.state.curdoc,render)
-    controls = pn.Column(odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
+    controls = pn.Column(odds,probability,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
     body = pn.Row(controls, board, sizing_mode="stretch_width")
     return pn.Column(header, body, sizing_mode="stretch_width")
