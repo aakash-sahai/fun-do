@@ -189,9 +189,9 @@ class SessionController:
     def _use_master_data(self,data):
         self.master_data=data
         self.session_store.master_data=data
-        self.randomizer=data.randomizer
-        self.loaded_truth_bank=data.truth
-        self.loaded_dare_bank=data.dare
+        self.randomizer=data.randomizer if data else None
+        self.loaded_truth_bank=data.truth if data else None
+        self.loaded_dare_bank=data.dare if data else None
 
     def start_selected(self, *, preferences=None):
         """Start with explicit or saved selections; publish context only after commit."""
@@ -216,6 +216,8 @@ class SessionController:
 
     def start(self, class_name, period):
         self._require(Phase.NO_SESSION)
+        if self.randomizer is None:
+            raise ValueError('Select a classroom and both question banks')
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
         if self.session_store is not None:

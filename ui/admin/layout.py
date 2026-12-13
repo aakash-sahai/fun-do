@@ -28,7 +28,7 @@ def build_admin(controller):
     board = pn.Column(width=250, min_width=250, sizing_mode="stretch_height")
     question = pn.Column()
     displayed_selection = None
-    attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students), value=[])
+    attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students) if controller.randomizer else [], value=[])
     attendance_status = pn.pane.Str("")
     updating = False
     def command(fn):
@@ -192,7 +192,7 @@ def build_admin(controller):
             odds.value = state.truth_sectors
             probability.object = f'Truth: {state.truth_sectors/8:.1%} | Dare: {(8-state.truth_sectors)/8:.1%}'
             attendance.disabled = all_present.disabled = all_absent.disabled = p == Phase.NO_SESSION
-            attendance.options = list(controller.randomizer.students)
+            attendance.options = list(controller.randomizer.students) if controller.randomizer else []
             attendance.value = list(state.present)
             attendance_status.object = f"Present: {len(state.present)} | Absent: {len(state.scores)-len(state.present)}"
             spin.disabled = p != Phase.READY or not state.present

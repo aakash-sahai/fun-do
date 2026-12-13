@@ -36,20 +36,35 @@ def main():
         parser.exit(1, f'Database initialization failed: {exc}\n')
     engine = make_engine(args.db)
     try:
-        from database.startup import load_startup
+        from database.startup import load_startup, load_selected, InvalidSessionSelection
+        from database.question_banks import QuestionBankStore
         database=Database(engine)
-        data=load_startup(database,truth_bank_id=args.truth_bank_id,dare_bank_id=args.dare_bank_id,
-                          truth_package=args.truth_bank,dare_package=args.dare_bank)
+        # Explicit CLI imports remain supported, without creating a demo roster.
+        banks=QuestionBankStore(database)
+        with database.transaction() as tx:
+            pending=bool(tx.list(tx.models.GameSession,filters={'status':'ACTIVE'}))
+        if pending and (args.truth_bank or args.dare_bank):
+            raise RuntimeError('Bank imports are locked during an active session')
+        if not pending:
+            banks.seed_builtin()
+            if args.truth_bank: banks.import_truth(args.truth_bank)
+            if args.dare_bank: banks.import_package(args.dare_bank)
+        from database.session_preferences import SessionPreferencesStore
+        from dataclasses import replace
+        preferences=SessionPreferencesStore(database).load()
+        if args.truth_bank_id or args.dare_bank_id:
+            preferences=replace(preferences,
+                truth_external_id=args.truth_bank_id or preferences.truth_external_id,
+                dare_external_id=args.dare_bank_id or preferences.dare_external_id)
+        data=None
+        if not pending:
+            try: data=load_selected(database,preferences=preferences)
+            except InvalidSessionSelection: pass
         pn.extension('mathjax')
         loop=IOLoop.current()
         from database.sessions import SessionStore
-        controller=SessionController(data.randomizer,loop.call_later,settings_store=SettingsStore(database),session_store=SessionStore(database,data))
-        controller.loaded_truth_bank=data.truth
-        controller.loaded_dare_bank=data.dare
-        controller.master_data=data
-        print(f'Truth: {data.truth.bank.bank_name} ({len(data.truth.bank.questions)} questions)')
-        print(f'Dare: {data.dare.bank.bank_name} ({len(data.dare.bank.questions)} questions)')
-        print(f'Roster: {len(data.randomizer.students)} students')
+        controller=SessionController(data.randomizer if data else None,loop.call_later,settings_store=SettingsStore(database),session_store=SessionStore(database,data))
+        controller._use_master_data(data)
         pn.serve({'game':lambda:build_game(controller),'admin':lambda:build_admin(controller)},address=HOST,port=PORT,show=False,title='Math Truth or Dare',loop=loop)
     except (ValueError,RuntimeError,OSError) as exc:
         parser.exit(1,f'Application startup failed: {exc}\n')

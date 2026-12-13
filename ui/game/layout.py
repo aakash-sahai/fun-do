@@ -15,7 +15,7 @@ from ui.components.header import build_header, update_header
 def build_game(controller):
     doc = pn.state.curdoc
     r = controller.randomizer
-    wheels = (Wheel(r.students,title='Student',size=280), Wheel(mode_labels(4),title='Truth / Dare',size=280,label_colors={'Truth':'#285e86','Dare':'#a65b32'}), Wheel([f'Slot {i+1}' for i in range(r.slots)],title='Question',size=280))
+    wheels = (Wheel(r.students if r else ('No session',),title='Student',size=280), Wheel(mode_labels(4),title='Truth / Dare',size=280,label_colors={'Truth':'#285e86','Dare':'#a65b32'}), Wheel([f'Slot {i+1}' for i in range(r.slots if r else 12)],title='Question',size=280))
     for wheel in wheels:
         wheel.figure.sizing_mode = 'scale_width'
         wheel.figure.aspect_ratio = 1
@@ -43,7 +43,7 @@ def build_game(controller):
         update_header(header_context, state)
         if wheels[1].labels != tuple(mode_labels(state.truth_sectors)):
             wheels[1].set_labels(mode_labels(state.truth_sectors))
-        labels = state.wheel_labels if state.phase != Phase.NO_SESSION else controller.randomizer.students
+        labels = state.wheel_labels if state.phase != Phase.NO_SESSION else ('No session',)
         if wheels[0].labels != labels:
             wheels[0].set_labels(labels)
         question.clear()
