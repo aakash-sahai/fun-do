@@ -113,3 +113,6 @@ Reveal commits RESPONDING, UTC reveal time and UTC deadline together. Pause stor
 
 ### M6.4.5 termination integrity
 Normal closure explicitly rejects open rounds in the service layer in addition to the schema trigger. Round transitions require an active session and legal source phase; skip and Ghost completion clear timer and draft fields atomically. Abandonment preserves scored rounds and votes. Existing callback identity guards are regression-tested across session boundaries. UTC timestamp review: explicit timestamps use offset-aware ISO 8601, while schema defaults use SQLite UTC CURRENT_TIMESTAMP; mixed historical representations remain supported and normalization is deferred to recovery rather than rewriting history or migrating the schema.
+
+### M6.4.6 integrated verification
+Real temporary SQLite databases are closed and reopened with fresh engines and controllers. Integrated tests exercise imported Truth and Dare banks, asset round-trip, selection/evaluation attendance, scoring and leaderboard parity, override duration, pause/extension/expiration, Ghost completion, normal closure, and abandonment from spinning, running, paused and voting states. Integrity and foreign-key checks and terminal lifecycle audit are required. Tests do not implement resume or draft persistence; browser verification remains manual.
