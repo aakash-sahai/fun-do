@@ -1,6 +1,8 @@
 """Persistent working copies, independent of published question banks."""
 from dataclasses import dataclass
 import json
+from types import MappingProxyType
+from database.repository import RecordNotFound
 from datetime import datetime, timezone
 from database.management import management_transaction
 from database.question_banks import QuestionBankStore, _catalog_mode
@@ -77,6 +79,56 @@ def _metadata_changes(row,changes):
             raise ValueError('Unsupported format version')
     return changes
 
+@dataclass(frozen=True)
+class DraftQuestionRecord:
+    draft_question_id: int
+    draft_id: int
+    position: int
+    payload: object
+
+def _question_record(row):
+    return DraftQuestionRecord(row.draft_question_id,row.draft_id,row.position,
+        MappingProxyType(json.loads(row.payload_json)))
+
+def _question_row(tx,draft_id,question_id):
+    row=tx.require(tx.models.DraftQuestion,question_id)
+    if row.draft_id!=draft_id:
+        raise RecordNotFound('Question does not belong to draft')
+    return row
+
+def _question_payload(mode,changes,base=None):
+    payload=dict(schema_version=1,question_id='',question_type='VERBAL' if mode=='TRUTH' else 'FRQ',
+        topic='',prompt='',option_a=None,option_b=None,option_c=None,option_d=None,
+        correct_answer=None,worked_solution='',prompt_image=None,solution_image=None,
+        exemplar_file=None,time_seconds=None)
+    if base is not None:
+        if set(base)!=set(payload) or type(base['schema_version']) is not int or base['schema_version']!=1:
+            raise ValueError('Unsupported question payload')
+        payload.update(base)
+    if set(changes)-set(payload) or 'schema_version' in changes:
+        raise ValueError('Supply editable question fields only')
+    payload.update(changes)
+    for key,value in payload.items():
+        if key=='schema_version':
+            continue
+        if key=='time_seconds':
+            if value is not None and (type(value) is not int or not 0<value<=2**63-1):
+                raise ValueError('Time must be positive integer seconds or None')
+        elif value is None and key not in ('question_id','question_type','topic','prompt','worked_solution'):
+            continue
+        elif not isinstance(value,str) or '\x00' in value:
+            raise ValueError(f'{key} must be text without NUL characters')
+    if payload['question_type'] not in (('VERBAL',) if mode=='TRUTH' else ('MCQ','FRQ')):
+        raise ValueError('Question type does not match bank mode')
+    if mode=='TRUTH' and any(payload[k] not in (None,'') for k in
+            ('option_a','option_b','option_c','option_d','correct_answer','worked_solution',
+             'solution_image','exemplar_file','time_seconds')):
+        raise ValueError('Truth question contains Dare-only fields')
+    return payload
+
+def _encode_question(payload):
+    return json.dumps(payload,ensure_ascii=False,sort_keys=True)
+
 class DraftStore:
     def __init__(self,database):
         self.database=database
@@ -144,6 +196,62 @@ class DraftStore:
             row=_editable_draft(tx,draft_id,expected_revision)
             values=_metadata_changes(row,changes)
             return _record(_advance_revision(tx,row,**values))
+
+    def list_questions(self,draft_id):
+        with self.database.transaction() as tx:
+            _require_schema(tx)
+            row=tx.require(tx.models.BankDraft,draft_id)
+            return tuple(_question_record(q) for q in sorted(row.questions,key=lambda q:q.position))
+
+    def get_question(self,draft_id,question_id):
+        with self.database.transaction() as tx:
+            _require_schema(tx)
+            return _question_record(_question_row(tx,draft_id,question_id))
+
+    def add_question(self,draft_id,*,expected_revision,**fields):
+        with management_transaction(self.database) as tx:
+            draft=_editable_draft(tx,draft_id,expected_revision)
+            payload=_question_payload(draft.mode,fields)
+            return self._append_question(tx,draft,payload)
+
+    @staticmethod
+    def _append_question(tx,draft,payload):
+        position=max((q.position for q in draft.questions),default=0)+1
+        q=tx.add(tx.models.DraftQuestion,draft_id=draft.draft_id,position=position,
+                 payload_json=_encode_question(payload))
+        result=_question_record(q)
+        return _record(_advance_revision(tx,draft)),result
+
+    def update_question(self,draft_id,question_id,*,expected_revision,**fields):
+        if not fields:
+            raise ValueError('Supply question changes')
+        with management_transaction(self.database) as tx:
+            draft=_editable_draft(tx,draft_id,expected_revision)
+            q=_question_row(tx,draft_id,question_id)
+            payload=_question_payload(draft.mode,fields,json.loads(q.payload_json))
+            q=tx.update(tx.models.DraftQuestion,question_id,payload_json=_encode_question(payload))
+            result=_question_record(q)
+            return _record(_advance_revision(tx,draft)),result
+
+    def duplicate_question(self,draft_id,question_id,*,expected_revision,new_code=''):
+        with management_transaction(self.database) as tx:
+            draft=_editable_draft(tx,draft_id,expected_revision)
+            q=_question_row(tx,draft_id,question_id)
+            payload=_question_payload(draft.mode,{'question_id':new_code},json.loads(q.payload_json))
+            return self._append_question(tx,draft,payload)
+
+    def delete_question(self,draft_id,question_id,*,expected_revision,confirmed=False):
+        if confirmed is not True:
+            raise ValueError('Explicit question deletion confirmation required')
+        with management_transaction(self.database) as tx:
+            draft=_editable_draft(tx,draft_id,expected_revision)
+            q=_question_row(tx,draft_id,question_id)
+            position=q.position
+            following=[(r.draft_question_id,r.position) for r in draft.questions if r.position>position]
+            tx.delete(tx.models.DraftQuestion,question_id)
+            for key,old_position in sorted(following,key=lambda item:item[1]):
+                tx.update(tx.models.DraftQuestion,key,position=old_position-1)
+            return _record(_advance_revision(tx,draft))
 
     def discard_draft(self,draft_id,*,expected_revision,confirmed=False):
         if confirmed is not True:
