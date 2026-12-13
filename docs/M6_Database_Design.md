@@ -85,3 +85,5 @@ Supersedes earlier unconditional version creation policy. Current version is res
 
 ## M6.3.4c Truth import
 Generate a sample workbook with python -m engine.truth_bank_loader Truth_Sample.xlsx --sample (omit --sample for empty template). Metadata fields Bank ID, Bank Name, Mode (TRUTH), Description, Format Version (1.0). Questions headers question_id, topic, prompt, optional prompt_image column. XLSX directly or ZIP with QuestionBank.xlsx and images/; no answer/exemplar assets. QuestionBankStore.import_truth and loaded_bank share lifecycle with Dare. Truth uses global timer. UI projection supports prompt images when supplied the matching LoadedBank; startup wiring deferred. Existing Dare format unchanged.
+
+Truth import CLI: `python -m database.import_truth path/to/Truth.xlsx [--db path/to/database.db]`. Stop the application before importing. Existing v1 databases require explicit migration. CLI prints persisted bank ID, version and prompts; invalid packages are rejected before initialization.
