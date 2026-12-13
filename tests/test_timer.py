@@ -16,7 +16,7 @@ def test_duration(game,n,duration):
     c,now,p=game; c.configure(n); c.spin(); assert c.state.timer is None
     p.pop()(); assert c.state.timer.seconds(now[0])==duration
     now[0]+=duration; p.pop()(); assert c.state.phase==Phase.VOTING
-    assert c.state.timer.finished; c.complete(71); assert c.state.timer is None
+    assert c.state.timer.finished; c.set_vote(0,1); c.submit_draft(); assert c.state.timer is None
 
 def test_pause_resume_extend(game):
     c,now,p=game; c.configure(8); c.spin(); p.pop()(); old=p.pop()

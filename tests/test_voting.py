@@ -70,3 +70,14 @@ def test_draft_attendance_and_validation(game):
     with pytest.raises(RuntimeError): game.set_vote(0,1,selection=object())
     game.set_present(STUDENTS); game.submit_draft()
     assert game.state.round_score == 100
+
+def test_stale_submission_after_next_round(game):
+    old=game.state.selection
+    game.end_response(); game.skip_scoring(); game.advance()
+    game.spin(); game._reveal(game.state.round_number,game.state.selection)
+    game.end_response(); game.set_vote(0,1)
+    with pytest.raises(RuntimeError): game.submit_draft(selection=old)
+    assert game.state.draft_votes == (1,0,0)
+    assert sum(dict(game.state.scores).values()) == 0
+    game.submit_draft(selection=game.state.selection)
+    assert game.state.round_score == 100

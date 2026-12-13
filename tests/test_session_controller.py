@@ -18,13 +18,14 @@ def test_round(setup,n):
     selected=c.state.selection
     assert c.state.phase == Phase.SPINNING
     with pytest.raises(RuntimeError): c.spin()
-    with pytest.raises(RuntimeError): c.complete(1)
+    with pytest.raises(RuntimeError): c.complete_votes(1,0,0)
     pending.pop()()
     assert c.state.selection is selected
-    c.complete(-2)
-    assert dict(c.state.scores)[selected.student]==-2
-    assert leaderboard_rows(c.state)[-1][3]
-    with pytest.raises(RuntimeError): c.complete(1)
+    c.end_response(); c.set_vote(2,1); c.submit_draft()
+    expected = 0 if selected.mode == "Truth" else -100
+    assert dict(c.state.scores)[selected.student]==expected
+    assert any(row[1] == selected.student and row[2] == expected and row[3] for row in leaderboard_rows(c.state))
+    with pytest.raises(RuntimeError): c.complete_votes(1,0,0)
     c.advance(); assert c.state.selection is None
     c.end(); assert c.state.phase == Phase.NO_SESSION
 
@@ -39,5 +40,5 @@ def test_subscribers(setup):
 
 def test_stale_callback(setup):
     c,pending=setup
-    c.start('APPC','2'); c.spin(); old=pending.pop(); old(); c.complete(0); c.advance(); c.spin(); old()
+    c.start('APPC','2'); c.spin(); old=pending.pop(); old(); c.end_response(); c.skip_scoring(); c.advance(); c.spin(); old()
     assert c.state.phase == Phase.SPINNING

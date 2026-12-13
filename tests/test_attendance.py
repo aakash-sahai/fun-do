@@ -28,18 +28,21 @@ def test_single_student(index):
     c,p=setup(index); c.set_present((STUDENTS[0],)); c.spin()
     assert c.state.selection.is_ghost == bool(index)
     assert c.state.round_labels == (STUDENTS[0],'Ghost')
-    p.pop()(); c.complete(7)
-    assert sum(dict(c.state.scores).values()) == (0 if index else 7)
+    p.pop()(); c.end_response()
+    if not index:
+        with pytest.raises(ValueError): c.complete_votes(1,0,0)
+        c.skip_scoring()
+    assert sum(dict(c.state.scores).values()) == 0
     assert sum(row[3] for row in leaderboard_rows(c.state)) == (0 if index else 1)
 
 def test_frozen_wheel_and_return():
     c,p=setup(); c.spin(); selection=c.state.selection
     c.set_present((STUDENTS[-1],)); assert c.state.round_labels==tuple(STUDENTS)
     assert c.state.selection is selection
-    p.pop()(); c.complete(5); c.advance()
+    p.pop()(); c.end_response(); c.abort(); c.advance()
     assert c.state.wheel_labels==(STUDENTS[-1],'Ghost')
     c.set_present(STUDENTS); assert c.state.wheel_labels==tuple(STUDENTS)
-    assert dict(c.state.scores)[selection.student]==5
+    assert dict(c.state.scores)[selection.student]==0
 
 def test_abort_stale_callback():
     c,p=setup(); c.spin(); old=p.pop(); c.abort(); c.advance(); c.spin(); old()

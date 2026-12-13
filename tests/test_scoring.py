@@ -21,7 +21,7 @@ def test_controller():
     assert row_color(c.state,s,True)==SELECTED
     c.end_response()
     with pytest.raises(ValueError): c.complete_votes(8,0,0)
-    with pytest.raises(ValueError): c.complete(float('nan'))
+    with pytest.raises(ValueError): c.complete_votes(float('nan'),0,0)
     c.complete_votes(1,0,2)
     assert dict(c.state.scores)[s]==-33
     assert row_color(c.state,s,True)==PRESENT
@@ -30,13 +30,13 @@ def test_controller():
     assert row_color(c.state,s,False)==ABSENT
     assert dict(c.state.scores)[s]==-33
 
-def test_manual_integer():
+def test_vote_score_integer():
     pending=[]
     c=SessionController(Randomizer(STUDENTS,TRUTH,DARE),lambda d,f:pending.append(f))
-    c.start('Class','2'); c.spin(); pending.pop()(); s=c.state.selection.student
-    with pytest.raises(ValueError): c.complete(71.42857142857143)
-    with pytest.raises(ValueError): c.complete(True)
-    c.complete(71)
+    c.configure(8); c.start('Class','2'); c.spin(); pending.pop()(); s=c.state.selection.student; c.end_response()
+    with pytest.raises(ValueError): c.complete_votes(71.42857142857143,0,0)
+    with pytest.raises(ValueError): c.complete_votes(True,0,0)
+    c.set_vote(0,4); c.set_vote(1,2); c.set_vote(2,1); c.submit_draft()
     assert dict(c.state.scores)[s]==71
     assert type(dict(c.state.scores)[s]) is int
 

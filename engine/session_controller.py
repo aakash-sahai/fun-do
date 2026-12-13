@@ -116,16 +116,6 @@ class SessionController:
         t = self._active_timer()
         self._publish(timer=Countdown(t.total, None, 0, True), phase=Phase.ROUND_COMPLETE if self.state.selection.is_ghost else Phase.VOTING)
 
-    def complete(self, delta):
-        self._require(Phase.QUESTION_REVEALED, Phase.VOTING)
-        if type(delta) is not int:
-            raise ValueError('Integer score required')
-        if self.state.selection.is_ghost:
-            self._publish(phase=Phase.ROUND_COMPLETE, timer=None)
-            return
-        student = self.state.selection.student
-        self._publish(phase=Phase.ROUND_COMPLETE, timer=None, scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
-
     def preview_votes(self, up, neutral, down):
         self._require(Phase.VOTING)
         selection = self.state.selection
