@@ -1,5 +1,6 @@
 """Versioned persistence of asset-free built-in question banks."""
 from dataclasses import asdict
+from database.management import management_transaction, require_management_unlocked
 from decimal import Decimal
 import hashlib
 import json
@@ -39,8 +40,7 @@ class QuestionBankStore:
         if current is not None and current.source_hash==digest:
             return current.bank_id
         if hasattr(m,'BankCatalog'):
-            if tx.list(m.GameSession,filters={'status':'ACTIVE'}):
-                raise RuntimeError('Bank changes are locked during an active session')
+            require_management_unlocked(tx)
             if tx.get(m.BankCatalog,(external_id,mode)) is None:
                 tx.add(m.BankCatalog,external_bank_id=external_id,mode=mode)
         metadata=dict(name=name,subject=subject,source_hash=digest,
@@ -144,9 +144,7 @@ class QuestionBankStore:
         # Persist only referenced assets; unused ZIP entries are not bank content.
         paths={p for q in bank.questions for p,_ in self._asset_roles(q,loaded.assets)}
         loaded=LoadedBank(bank,MappingProxyType({p:loaded.assets[p] for p in paths}))
-        with self.database.transaction(immediate=hasattr(self.database.models,'BankCatalog')) as tx:
-            if hasattr(tx.models,'BankCatalog') and tx.list(tx.models.GameSession,filters={'status':'ACTIVE'}):
-                raise RuntimeError('Bank imports are locked during an active session')
+        with management_transaction(self.database) as tx:
             return self._seed(tx,bank.bank_id,bank.bank_name,mode,bank.subject,
                               bank.questions,imported=loaded)
 
