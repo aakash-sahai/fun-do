@@ -69,6 +69,9 @@ class SessionController:
     def recover_voting(self, session_id):
         return self._recover(session_id, 'VOTING')
 
+    def recover_completed(self, session_id):
+        return self._recover(session_id, 'ROUND_COMPLETE')
+
     def _recover(self, session_id, expected_phase):
         """Explicit programmatic recovery; UI integration follows in M6.6.9."""
         self._require(Phase.NO_SESSION)
@@ -92,13 +95,19 @@ class SessionController:
             dare_duration=runtime['dare_seconds'],override_dare_duration=bool(runtime['override_dare']),
             selection=None,student_revealed=False,round_labels=(),timer=None,
             round_score=None,round_votes=None,draft_votes=(0,0,0))
+        from database.recovery import restore_selection
+        selections=[]
+        for historical in snapshot.rounds:
+            selected=restore_selection(data,historical.record)
+            selections.append(selected)
+            if not session['repeat_questions'] and historical.record['revealed_at'] is not None:
+                data.randomizer.mark_revealed(selected)
         round_id=None
         timer=None
         expired_phase=None
         if expected_phase in ('SPINNING','RESPONDING','VOTING'):
-            from database.recovery import restore_selection
             row=snapshot.rounds[-1].record
-            selection=restore_selection(data,row)
+            selection=selections[-1]
             round_id=row['round_id']
             now=self.wall_clock()
             phase=Phase.QUESTION_REVEALED
@@ -124,8 +133,22 @@ class SessionController:
             changes.update(phase=phase,round_number=row['round_number'],
                 selection=selection,student_revealed=True,timer=timer,
                 round_labels=tuple(json.loads(row['wheel_labels_json'])))
-            if not session['repeat_questions']:
+            if expected_phase=='SPINNING' and not session['repeat_questions']:
                 data.randomizer.mark_revealed(selection)
+        elif expected_phase=='ROUND_COMPLETE':
+            historical=snapshot.rounds[-1]
+            row=historical.record
+            round_id=row['round_id']
+            changes.update(phase=Phase.ROUND_COMPLETE,round_number=row['round_number'])
+            # SKIPPED cannot distinguish abort from skip-scoring; use neutral completion.
+            if row['phase']!='SKIPPED':
+                changes.update(selection=selections[-1],student_revealed=True,
+                    round_labels=tuple(json.loads(row['wheel_labels_json'])))
+            if row['phase']=='SCORED':
+                vote=historical.vote
+                changes.update(round_score=vote['score_delta'],round_votes=tuple(vote[k] for k in ('up_count','neutral_count','down_count')))
+            elif row['phase']=='GHOST_COMPLETE':
+                changes['timer']=Countdown(row['timer_total_seconds'],None,0,True)
         if read_snapshot(database.engine.url.database)!=snapshot:
             raise RuntimeError('Recovery snapshot changed; retry')
         if expected_phase=='SPINNING':

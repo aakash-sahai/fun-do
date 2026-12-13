@@ -553,3 +553,83 @@ def test_recover_voting_skip_or_abort(tmp_path,command):
         assert read_snapshot(path).phase=='READY'
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('kind',['scored','skipped','aborted','ghost'])
+def test_recover_completed_round(tmp_path,kind):
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.configure(8)
+        if kind=='ghost':
+            c.set_present(c.state.present[:1])
+            class Rng:
+                def randrange(self,n): return 1 if n==2 else 0
+                def choice(self,items): return items[0]
+            c.randomizer.rng=Rng()
+        c.spin()
+        if kind=='aborted':
+            c.abort()
+        else:
+            c._reveal(c.state.round_number,c.state.selection)
+            c.end_response()
+            if kind=='scored':
+                c.complete_votes(1,0,0)
+            elif kind=='skipped':
+                c.skip_scoring()
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:pytest.fail('Unexpected callback'),
+                                   session_store=SessionStore(db,data))
+        before=read_snapshot(path)
+        restored.recover_completed(c.session_id)
+        assert read_snapshot(path)==before
+        assert restored.state.phase.value=='ROUND_COMPLETE'
+        assert restored.round_id==c.round_id
+        assert restored.state.round_number==c.state.round_number
+        assert restored.state.scores==c.state.scores
+        assert restored.state.round_score==c.state.round_score
+        assert restored.state.round_votes==c.state.round_votes
+        if kind in ('scored','ghost'):
+            assert restored.state.selection==c.state.selection
+        else:
+            assert restored.state.selection is None
+        restored.advance()
+        assert read_snapshot(path).phase=='READY'
+    finally:
+        engine.dispose()
+
+def test_recover_repetition_history(tmp_path):
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        # Set the immutable session repetition policy before starting.
+        c.end()
+        c.configure_repetition(False)
+        c.start('APPC','2')
+        class Rng:
+            def randrange(self,n): return 0
+            def choice(self,items): return items[0]
+        c.randomizer.rng=Rng()
+        for mode in (8,0):
+            c.configure(mode)
+            name='Truth' if mode==8 else 'Dare'
+            for i in range(len(c.randomizer.banks[name])+1):
+                c.spin()
+                c._reveal(c.state.round_number,c.state.selection)
+                c.abort()
+                c.advance()
+            c.spin()
+            c.abort()
+            c.advance()
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:None,session_store=SessionStore(db,data))
+        restored.recover_ready(c.session_id)
+        assert not restored.repeat_questions
+        assert restored.randomizer._used==c.randomizer._used
+        restored.randomizer.rng=Rng()
+        restored.spin()
+        c.randomizer.rng=Rng()
+        assert restored.state.selection.question.code==c.randomizer.select(c.state.truth_sectors,present=c.state.present,repeat_questions=False).question.code
+    finally:
+        engine.dispose()
