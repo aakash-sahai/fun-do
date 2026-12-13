@@ -99,3 +99,6 @@ SessionStore atomically creates session and stable participant snapshots before 
 
 ### M6.4.1a interrupted session handling
 On startup the controller reads the ACTIVE session snapshot. Admin disables START and offers confirmed abandonment. Abandonment is transactional, preserves participants, and rejects sessions with persisted rounds until recovery is implemented. Errors appear immediately below the header. No automatic abandonment or schema change. Single application process assumed; do not abandon a session owned by another running process.
+
+### M6.4.2 attendance persistence
+Controller maps the existing unique display names to startup student IDs and persists the complete attendance set in one transaction before publishing. SessionStore validates active session and participant membership. Failed checkbox changes restore committed controller state. New sessions start all present; historical attendance is retained. Round-specific snapshots and recovery follow later. No schema change.

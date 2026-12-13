@@ -111,6 +111,10 @@ class SessionController:
             raise ValueError("Invalid attendance")
         present = tuple(s for s in self.randomizer.students if s in students)
         if present != self.state.present:
+            if self.session_store is not None:
+                ids=tuple(key for name,key in zip(self.randomizer.students,
+                    self.session_store.master_data.student_ids) if name in present)
+                self.session_store.set_present(self.session_id,ids)
             self._publish(present=present)
 
     def abort(self):

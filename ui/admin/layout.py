@@ -90,8 +90,15 @@ def build_admin(controller):
     all_present = button('Mark all present',lambda:controller.set_present(controller.randomizer.students))
     all_absent = button('Mark all absent',lambda:controller.set_present(()))
     def attendance_change(event):
+        nonlocal updating
         if not updating:
             command(lambda:controller.set_present(event.new))
+            if tuple(attendance.value)!=controller.state.present:
+                updating=True
+                try:
+                    attendance.value=list(controller.state.present)
+                finally:
+                    updating=False
     attendance.param.watch(attendance_change,'value')
     advance = button('Next round',controller.advance)
     def change(event):

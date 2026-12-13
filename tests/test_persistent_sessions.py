@@ -100,3 +100,74 @@ def test_clean_restart_has_no_pending_session(setup):
     first.start('APPC','2')
     first.end()
     assert controller(db,data).unfinished_session is None
+
+def attendance_rows(db,key):
+    with db.transaction() as tx:
+        m=tx.models
+        return {r.student_id:r.present for r in tx.list(m.SessionParticipant,filters={'session_id':key})}
+
+def test_attendance_commit_before_publish(setup):
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    key=c.session_id
+    observed=[]
+    c.subscribe(lambda state: observed.append(attendance_rows(db,key)))
+    c.set_present(data.randomizer.students[1:])
+    expected={i:int(i!=data.student_ids[0]) for i in data.student_ids}
+    assert observed==[expected]
+    assert c.state.present==data.randomizer.students[1:]
+    c.end()
+    assert attendance_rows(db,key)==expected
+
+def test_bulk_attendance_and_new_session(setup):
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    key=c.session_id
+    c.set_present(())
+    assert set(attendance_rows(db,key).values())=={0}
+    c.set_present(data.randomizer.students)
+    assert set(attendance_rows(db,key).values())=={1}
+    c.set_present(())
+    c.end()
+    c.start('APPC','2')
+    assert set(attendance_rows(db,c.session_id).values())=={1}
+    assert set(attendance_rows(db,key).values())=={0}
+
+def test_invalid_attendance_ids(setup):
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    key=c.session_id
+    with pytest.raises(ValueError,match='Unknown'):
+        c.session_store.set_present(key,(max(data.student_ids)+1,))
+    assert set(attendance_rows(db,key).values())=={1}
+
+def test_attendance_transaction_rollback(setup):
+    from sqlalchemy import text
+    from database.repository import ConstraintViolation
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    key=c.session_id
+    with db.engine.begin() as conn:
+        conn.execute(text(f"""CREATE TRIGGER test_attendance_failure BEFORE UPDATE OF present
+            ON session_participants WHEN NEW.student_id={data.student_ids[1]}
+            BEGIN SELECT RAISE(ABORT,'test failure'); END"""))
+    revision=c.state.revision
+    with pytest.raises(ConstraintViolation):
+        c.set_present(())
+    assert c.state.revision==revision
+    assert c.state.present==data.randomizer.students
+    assert set(attendance_rows(db,key).values())=={1}
+
+def test_attendance_rejects_ended_session(setup):
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    key=c.session_id
+    c.end()
+    with pytest.raises(RuntimeError,match='not active'):
+        c.session_store.set_present(key,())
+    assert set(attendance_rows(db,key).values())=={1}

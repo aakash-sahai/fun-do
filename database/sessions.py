@@ -63,3 +63,22 @@ class SessionStore:
                 raise RuntimeError('Session contains persisted rounds; recovery is required')
             tx.update(m.GameSession,session_id,status='ABANDONED',
                       ended_at=datetime.now(timezone.utc).isoformat())
+
+    def set_present(self,session_id,student_ids):
+        ids=tuple(student_ids)
+        if any(type(key) is not int for key in ids) or len(set(ids))!=len(ids):
+            raise ValueError('Invalid attendance student IDs')
+        present=set(ids)
+        with self.database.transaction() as tx:
+            m=tx.models
+            session=tx.require(m.GameSession,session_id)
+            if session.status!='ACTIVE':
+                raise RuntimeError('Session is not active')
+            rows=tx.list(m.SessionParticipant,filters={'session_id':session_id},
+                         order_by=(m.SessionParticipant.student_id,))
+            if not present <= {row.student_id for row in rows}:
+                raise ValueError('Unknown session participant')
+            for row in rows:
+                value=int(row.student_id in present)
+                if row.present!=value:
+                    tx.update(m.SessionParticipant,(session_id,row.student_id),present=value)
