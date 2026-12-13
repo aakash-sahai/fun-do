@@ -4,7 +4,7 @@ import json
 import posixpath
 import re
 from engine.question_bank import asset_path
-from engine.question_bank_loader import IMAGE_EXT, MAX_FILE, MAX_TOTAL, MAX_ENTRIES
+from engine.question_bank_loader import IMAGE_EXT, MAX_FILE, MAX_TOTAL, MAX_ENTRIES, MAX_ROWS
 from types import MappingProxyType
 from database.repository import RecordNotFound
 from datetime import datetime, timezone
@@ -376,6 +376,13 @@ class DraftStore:
                         raise ValueError('Asset is referenced by a Markdown exemplar')
             tx.delete(tx.models.DraftAsset,(draft_id,path))
             return _record(_advance_revision(tx,draft))
+
+    def validate_draft(self,draft_id):
+        """Read-only validation of a consistent draft snapshot."""
+        from database.draft_validation import validate_row
+        with self.database.transaction() as tx:
+            _require_schema(tx)
+            return validate_row(tx.require(tx.models.BankDraft,draft_id))
 
     def discard_draft(self,draft_id,*,expected_revision,confirmed=False):
         if confirmed is not True:
