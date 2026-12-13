@@ -58,9 +58,21 @@ def _validate_student_label(tx, student_id, display_name):
     for enrollment in tx.list(m.ClassEnrollment,filters={'student_id':student_id,'active':1}):
         if not tx.require(m.ClassRoom,enrollment.class_id).active:
             continue
-        for peer in tx.list(m.ClassEnrollment,filters={'class_id':enrollment.class_id,'active':1}):
-            if peer.student_id!=student_id and peer.student.display_name==display_name:
-                raise ValueError('Classroom display names must be unique')
+        _validate_enrollment_label(tx,enrollment.class_id,student_id,display_name)
+
+@dataclass(frozen=True)
+class EnrollmentRecord:
+    class_id: int
+    student: StudentRecord
+    active: bool
+
+def _enrollment(row):
+    return EnrollmentRecord(row.class_id,_student(row.student),bool(row.active))
+
+def _validate_enrollment_label(tx, class_id, student_id, display_name):
+    for peer in tx.list(tx.models.ClassEnrollment,filters={'class_id':class_id,'active':1}):
+        if peer.student_id!=student_id and peer.student.display_name==display_name:
+            raise ValueError('Classroom display names must be unique')
 
 class RosterStore:
     def __init__(self, database):
@@ -154,14 +166,64 @@ class RosterStore:
             return _student(tx.update(model,student_id,**fields))
 
     def enroll(self, class_id, student_id, *, active=True):
+        """Upsert an enrollment; deactivation preserves its identity."""
         if type(active) is not bool:
             raise ValueError('Active must be boolean')
         with management_transaction(self.database) as tx:
-            model=tx.models.ClassEnrollment
+            m=tx.models
+            model=m.ClassEnrollment
+            if hasattr(m,'BankCatalog'):
+                classroom=tx.require(m.ClassRoom,class_id)
+                student=tx.require(m.Student,student_id)
+                if active and not classroom.active:
+                    raise ValueError('Cannot activate enrollment in an archived classroom')
+                if active:
+                    _validate_enrollment_label(tx,class_id,student_id,student.display_name)
+                # Preserve startup viability until explicit class selection.
+                if (classroom.class_name,classroom.period,classroom.academic_year)==('Demo','Demo',''):
+                    existing=tx.get(model,(class_id,student_id))
+                    if existing is None or bool(existing.active)!=active:
+                        raise ValueError('Demo classroom enrollment is reserved until session selection is available')
             if tx.get(model,(class_id,student_id)) is None:
-                tx.add(model,class_id=class_id,student_id=student_id,active=int(active))
+                row=tx.add(model,class_id=class_id,student_id=student_id,active=int(active))
             else:
-                tx.update(model,(class_id,student_id),active=int(active))
+                row=tx.update(model,(class_id,student_id),active=int(active))
+            return _enrollment(row)
+
+    def get_enrollment(self, class_id, student_id):
+        with self.database.transaction() as tx:
+            return _enrollment(tx.require(tx.models.ClassEnrollment,(class_id,student_id)))
+
+    def list_enrollments(self, class_id, *, include_inactive=False):
+        if type(include_inactive) is not bool:
+            raise ValueError('Include inactive must be boolean')
+        with self.database.transaction() as tx:
+            m=tx.models
+            tx.require(m.ClassRoom,class_id)
+            filters={'class_id':class_id}
+            if not include_inactive:
+                filters['active']=1
+            return tuple(_enrollment(row) for row in tx.list(m.ClassEnrollment,
+                filters=filters,order_by=(m.ClassEnrollment.student_id,)))
+
+    def deactivate_enrollment(self, class_id, student_id):
+        return self._change_enrollment(class_id,student_id,False)
+
+    def reactivate_enrollment(self, class_id, student_id):
+        return self._change_enrollment(class_id,student_id,True)
+
+    def _change_enrollment(self, class_id, student_id, active):
+        with management_transaction(self.database) as tx:
+            m=tx.models
+            row=tx.require(m.ClassEnrollment,(class_id,student_id))
+            classroom=tx.require(m.ClassRoom,class_id)
+            if active:
+                if not classroom.active:
+                    raise ValueError('Cannot activate enrollment in an archived classroom')
+                _validate_enrollment_label(tx,class_id,student_id,row.student.display_name)
+            if (classroom.class_name,classroom.period,classroom.academic_year)==('Demo','Demo','') and bool(row.active)!=active:
+                raise ValueError('Demo classroom enrollment is reserved until session selection is available')
+            return _enrollment(tx.update(m.ClassEnrollment,(class_id,student_id),active=int(active)))
 
     def roster(self, class_id):
         with self.database.transaction() as tx:
