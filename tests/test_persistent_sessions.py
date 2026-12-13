@@ -562,3 +562,89 @@ def test_draft_allows_temporary_invalid_total(setup):
     c.set_vote(0,1)
     c.submit_draft()
     assert draft_row(db,c.round_id)==(0,0,0)
+
+
+@pytest.mark.parametrize('failure',['attendance','completion'])
+def test_vote_registration_atomic_rollback(setup,failure):
+    from sqlalchemy import text
+    from database.repository import ConstraintViolation
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,2)
+    c.set_vote(1,1)
+    old=c.state
+    key=c.round_id
+    with db.engine.begin() as conn:
+        sql=("CREATE TRIGGER fail_registration BEFORE INSERT ON round_attendance WHEN NEW.stage='EVALUATION' "
+             if failure=='attendance' else
+             "CREATE TRIGGER fail_registration BEFORE UPDATE OF phase ON game_rounds WHEN NEW.phase='SCORED' ")
+        conn.execute(text(sql+"BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+    with pytest.raises(ConstraintViolation):
+        c.submit_draft()
+    assert c.state is old
+    assert draft_row(db,key)==(2,1,0)
+    with db.transaction() as tx:
+        m=tx.models
+        assert tx.get(m.RoundVote,key) is None
+        assert tx.require(m.GameRound,key).phase=='VOTING'
+        assert not tx.list(m.RoundAttendance,filters={'round_id':key,'stage':'EVALUATION'})
+        assert all(r.total_score==0 for r in tx.list(m.LeaderboardEntry,filters={'session_id':c.session_id}))
+    with db.engine.begin() as conn:
+        conn.execute(text('DROP TRIGGER fail_registration'))
+    c.submit_draft()
+    assert c.state.round_score==83
+    assert draft_row(db,key)==(0,0,0)
+
+
+def test_registration_rejects_stale_attendance_same_count(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    others=[s for s in c.state.present if s!=c.state.selection.student]
+    c.set_present(tuple(s for s in c.state.present if s!=others[0]))
+    c.set_vote(0,1)
+    old=c.state
+    ids=tuple(i for i,s in zip(data.student_ids,data.randomizer.students) if s!=others[1])
+    c.session_store.set_present(c.session_id,ids)
+    with pytest.raises(RuntimeError,match='attendance changed'):
+        c.submit_draft()
+    assert c.state is old and draft_row(db,c.round_id)==(1,0,0)
+    with db.transaction() as tx:
+        assert tx.get(tx.models.RoundVote,c.round_id) is None
+
+
+@pytest.mark.parametrize('counts,delta',[
+    ((1,0,0),99),((True,0,0),100),((0,0,0),0),((99,0,0),100),((1,0,0),100.0)])
+def test_registration_rejects_invalid_score_inputs(setup,counts,delta):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    with pytest.raises(ValueError):
+        c.session_store.score_round(c.round_id,c.state,counts,delta)
+    with db.transaction() as tx:
+        assert tx.get(tx.models.RoundVote,c.round_id) is None
+        assert tx.require(tx.models.GameRound,c.round_id).phase=='VOTING'
+
+
+def test_registration_commit_before_publish(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,1)
+    observed=[]
+    def inspect(state):
+        with db.transaction() as tx:
+            m=tx.models
+            row=tx.require(m.GameRound,c.round_id)
+            vote=tx.require(m.RoundVote,c.round_id)
+            attendance=tx.list(m.RoundAttendance,filters={'round_id':c.round_id,'stage':'EVALUATION'})
+            board=tx.list(m.LeaderboardEntry,filters={'session_id':c.session_id})
+            observed.append((row.phase,vote.score_delta,len(attendance),dict((r.display_name,r.total_score) for r in board)))
+    c.subscribe(inspect)
+    c.submit_draft()
+    assert observed==[('SCORED',100,len(data.student_ids),dict(c.state.scores))]

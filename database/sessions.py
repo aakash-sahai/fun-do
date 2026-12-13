@@ -1,4 +1,5 @@
 """Atomic session and participant snapshots; gameplay rounds follow in M6.4."""
+from engine.scoring import normalized_score
 from datetime import datetime, timezone
 from dataclasses import asdict
 import json
@@ -176,8 +177,32 @@ class SessionStore:
                       draft_neutral_count=counts[1],draft_down_count=counts[2])
 
     def score_round(self,round_id,state,counts,delta):
+        counts=tuple(counts)
+        if len(counts)!=3 or type(delta) is not int:
+            raise ValueError('Invalid vote registration')
         with self.database.transaction() as tx:
-            tx.add(tx.models.RoundVote,round_id=round_id,
+            m=tx.models
+            row=tx.require(m.GameRound,round_id)
+            session=tx.require(m.GameSession,row.session_id)
+            if session.status!='ACTIVE' or row.phase!='VOTING' or row.is_ghost:
+                raise RuntimeError('Round is not open for voting')
+            participants=tx.list(m.SessionParticipant,filters={'session_id':row.session_id},
+                                 order_by=(m.SessionParticipant.student_id,))
+            present=tuple(p.display_name_snapshot for p in participants if p.present)
+            selected=next((p for p in participants if p.student_id==row.student_id),None)
+            if (selected is None or not selected.present or state.selection is None
+                    or state.selection.student!=selected.display_name_snapshot
+                    or state.selection.mode.upper()!=row.mode
+                    or state.round_number!=row.round_number or state.present!=present):
+                raise RuntimeError('Voting state or attendance changed')
+            eligible=max(1,len(present)-1)
+            teacher=len(present)==1
+            if state.eligible_voters!=eligible or state.teacher_evaluation!=teacher:
+                raise RuntimeError('Voting eligibility changed')
+            expected=normalized_score(row.mode.title(),*counts,eligible)
+            if delta!=expected:
+                raise ValueError('Invalid normalized score')
+            tx.add(m.RoundVote,round_id=round_id,
                 evaluation_source='TEACHER' if state.teacher_evaluation else 'CLASS',
                 eligible_voters=state.eligible_voters,up_count=counts[0],
                 neutral_count=counts[1],down_count=counts[2],score_delta=delta)
