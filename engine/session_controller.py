@@ -37,7 +37,7 @@ class SessionController:
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
-        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=0, selection=None, present=self.randomizer.students, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
+        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=1, selection=None, present=self.randomizer.students, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def configure(self, n):
         self._require(Phase.NO_SESSION, Phase.READY)
@@ -56,19 +56,24 @@ class SessionController:
 
     def abort(self):
         self._require(Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING)
-        self._publish(phase=Phase.ROUND_COMPLETE, selection=None, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
+        self._publish(phase=Phase.ROUND_COMPLETE, selection=None, student_revealed=False, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def spin(self):
         self._require(Phase.READY)
         selection = self.randomizer.select(self.state.truth_sectors, present=self.state.present)
-        number = self.state.round_number+1
-        self._publish(phase=Phase.SPINNING, selection=selection, round_number=number, started=self.clock(), round_labels=self.state.wheel_labels)
+        number = self.state.round_number
+        self._publish(phase=Phase.SPINNING, selection=selection, student_revealed=False, round_number=number, started=self.clock(), round_labels=self.state.wheel_labels)
+        self.schedule(DURATIONS[0], lambda: self._student_stop(number, selection))
         self.schedule(max(DURATIONS), lambda: self._reveal(number, selection))
+
+    def _student_stop(self, number, selection):
+        if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
+            self._publish(student_revealed=True)
 
     def _reveal(self, number, selection):
         if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
             duration = 60 if selection.mode == "Truth" else 180
-            self._set_timer(Countdown(duration, self.clock()+duration), phase=Phase.QUESTION_REVEALED)
+            self._set_timer(Countdown(duration, self.clock()+duration), phase=Phase.QUESTION_REVEALED, student_revealed=True)
 
     def _set_timer(self, timer, **changes):
         self._publish(timer=timer, **changes)
@@ -158,8 +163,8 @@ class SessionController:
 
     def advance(self):
         self._require(Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.READY, selection=None, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
+        self._publish(phase=Phase.READY, round_number=self.state.round_number+1, selection=None, student_revealed=False, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def end(self):
         self._require(Phase.READY, Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
+        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, student_revealed=False, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))

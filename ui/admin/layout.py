@@ -4,18 +4,18 @@ from ui.session_binding import bind
 from ui.game.countdown import build_countdown
 from ui.game.leaderboard import build_leaderboard
 from ui.game.question_display import build_question_display
+from ui.game.voting import build_vote_display
+from ui.components.header import build_header, update_header
 
 
 def build_admin(controller):
-    name = pn.widgets.TextInput(name='Class name',value='AP Precalculus')
-    period = pn.widgets.TextInput(name='Period',value='2')
+    name = pn.widgets.TextInput(name='Class name',value='AP Precalculus', sizing_mode='stretch_width')
+    period = pn.widgets.TextInput(name='Period',value='2', width=90)
     odds = pn.widgets.IntSlider(name='Truth sectors (out of 8)',start=0,end=8,value=controller.state.truth_sectors)
     probability = pn.pane.Str('')
-    votes = [pn.widgets.IntInput(name=label, value=0, start=0, step=1) for label in ('Thumbs up', 'Neutral / sideways', 'Thumbs down')]
-    vote_info = pn.pane.Str('')
+    votes = [pn.widgets.IntInput(name='', value=0, start=0, step=1, width=90, sizing_mode='fixed') for label in ('Thumbs up', 'Neutral / sideways', 'Thumbs down')]
     vote_panel = pn.Column(visible=False)
     vote_selection = None
-    status = pn.pane.Str('')
     error = pn.pane.Str('')
     board = pn.Column(width=250, min_width=250, sizing_mode="stretch_height")
     question = pn.Column()
@@ -32,7 +32,13 @@ def build_admin(controller):
         b = pn.widgets.Button(name=label,button_type='primary')
         b.on_click(lambda event: command(fn))
         return b
-    start = button('Start session',lambda:controller.start(name.value,period.value))
+    def toggle_session():
+        if controller.state.phase == Phase.NO_SESSION:
+            controller.start(name.value, period.value)
+        else:
+            controller.end()
+    start = button('START SESSION', toggle_session)
+    header, header_context = build_header(name, period, start)
     spin = button('Spin',controller.spin)
     complete = button('Submit votes',lambda:controller.submit_draft(selection=vote_selection))
     skip = button('Skip scoring',controller.skip_scoring)
@@ -42,20 +48,19 @@ def build_admin(controller):
         if state.phase != Phase.VOTING:
             return
         counts = state.draft_votes
-        prefix = f'Eligible voters: {state.eligible_voters} | Votes cast: {sum(counts)}'
         try:
-            score = controller.preview_votes(*counts)
-            vote_info.object = f'{prefix} | Abstentions: {state.eligible_voters-sum(counts)} | Round score: {score:+d}'
+            controller.preview_votes(*counts)
             complete.disabled = False
-        except (ValueError, RuntimeError) as exc:
-            vote_info.object = f'{prefix} | {exc}'
+        except (ValueError, RuntimeError):
+            pass
     def vote_change(index, event):
         if not updating:
             command(lambda: controller.set_vote(index, event.new, selection=vote_selection))
             preview()
     for i, w in enumerate(votes):
         w.param.watch(lambda event, i=i: vote_change(i, event), 'value')
-    vote_panel.objects = [pn.pane.Markdown('## Classroom voting'), pn.Row(*votes), vote_info, pn.Row(complete, skip)]
+    vote_visual = pn.Column(sizing_mode='stretch_width')
+    vote_panel.objects = [vote_visual, pn.Row(complete, skip)]
     pause = button('Pause',controller.pause_timer)
     resume = button('Resume',controller.resume_timer)
     extend = button('Extend +30s',controller.extend_timer)
@@ -69,7 +74,6 @@ def build_admin(controller):
             command(lambda:controller.set_present(event.new))
     attendance.param.watch(attendance_change,'value')
     advance = button('Next round',controller.advance)
-    end = button('End session',controller.end)
     def change(event):
         if not updating:
             command(lambda:controller.configure(event.new))
@@ -79,7 +83,11 @@ def build_admin(controller):
         updating = True
         try:
             p = state.phase
-            name.disabled = period.disabled = start.disabled = p != Phase.NO_SESSION
+            name.disabled = period.disabled = p != Phase.NO_SESSION
+            start.name = "START SESSION" if p == Phase.NO_SESSION else "STOP SESSION"
+            start.button_type = "success" if p == Phase.NO_SESSION else "danger"
+            start.disabled = p not in (Phase.NO_SESSION, Phase.READY, Phase.ROUND_COMPLETE)
+            update_header(header_context, state)
             if p != Phase.NO_SESSION:
                 name.value,period.value = state.class_name,state.period
             odds.disabled = p not in (Phase.NO_SESSION,Phase.READY)
@@ -96,18 +104,20 @@ def build_admin(controller):
             for w, count in zip(votes, state.draft_votes):
                 w.value = count
             preview()
+            if p == Phase.VOTING:
+                vote_visual.objects = [build_vote_display(state, inputs=votes)]
+            else:
+                vote_visual.clear()
             active = p == Phase.QUESTION_REVEALED and state.timer is not None and not state.timer.finished
             pause.disabled = not active or state.timer.paused
             resume.disabled = not active or not state.timer.paused
             extend.disabled = finish.disabled = not active
             advance.disabled = p != Phase.ROUND_COMPLETE
-            end.disabled = p not in (Phase.READY,Phase.ROUND_COMPLETE)
-            status.object = f'Round {state.round_number} | {p.value}'
             board.objects = build_leaderboard(state)
             question.objects = [build_question_display(state.selection)] if state.selection and p != Phase.SPINNING else []
         finally:
             updating = False
     bind(controller,pn.state.curdoc,render)
-    controls = pn.Column(pn.Row(name,period,start),odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance,end),status,error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
+    controls = pn.Column(odds,probability,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
     body = pn.Row(controls, board, sizing_mode="stretch_width")
-    return pn.Column('# Teacher controls — M4.4.2', body, sizing_mode="stretch_width")
+    return pn.Column(header, body, sizing_mode="stretch_width")

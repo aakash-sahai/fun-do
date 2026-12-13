@@ -21,6 +21,7 @@ class State:
     truth_sectors: int = 4
     round_number: int = 0
     selection: Selection | None = None
+    student_revealed: bool = False
     started: float = 0
     revision: int = 0
     present: tuple[str, ...] = ()

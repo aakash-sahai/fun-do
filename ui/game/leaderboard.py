@@ -6,7 +6,7 @@ SELECTED = '#FCE8A0'
 
 
 def leaderboard_rows(state):
-    active = state.selection.student if state.selection and not state.selection.is_ghost else None
+    active = state.selection.student if state.selection and state.student_revealed and not state.selection.is_ghost else None
     return tuple((i, name, score, name == active) for i,(name,score) in enumerate(state.leaderboard,1))
 
 
