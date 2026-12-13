@@ -3,6 +3,11 @@ from dataclasses import asdict
 from decimal import Decimal
 import hashlib
 import json
+import re
+import posixpath
+from types import MappingProxyType
+from engine.question_bank_loader import load_bank, LoadedBank, _validate_assets
+from engine.question_bank import QuestionBank
 from engine.question_bank import Question, DareQuestion, duration_seconds
 from engine.demo_data import TRUTH, DEMO_DARE_BANK
 
@@ -18,10 +23,14 @@ class QuestionBankStore:
                             DEMO_DARE_BANK.subject,DEMO_DARE_BANK.questions)
             return truth,dare
 
-    def _seed(self,tx,external_id,name,mode,subject,questions):
+    def _seed(self,tx,external_id,name,mode,subject,questions, *, imported=None):
         m=tx.models
         payload=json.dumps([name,mode,subject,[asdict(q) for q in questions]],
                            sort_keys=True,ensure_ascii=False)
+        if imported is not None:
+            payload=json.dumps([payload, imported.bank.description, imported.bank.format_version,
+                duration_seconds(imported.bank.default_time_minutes),
+                sorted((p,hashlib.sha256(b).hexdigest()) for p,b in imported.assets.items())])
         digest=hashlib.sha256(payload.encode('utf-8')).hexdigest()
         versions=tx.list(m.QuestionBank,filters={'external_bank_id':external_id,'mode':mode},
                          order_by=(m.QuestionBank.bank_version.desc(),))
@@ -30,6 +39,8 @@ class QuestionBankStore:
                 return bank.bank_id
         bank=tx.add(m.QuestionBank,external_bank_id=external_id,name=name,mode=mode,
                     subject=subject,source_hash=digest,
+                    description=imported.bank.description if imported else None,
+                    default_time_seconds=duration_seconds(imported.bank.default_time_minutes) if imported else None,
                     bank_version=versions[0].bank_version+1 if versions else 1)
         bank_id=bank.bank_id
         for q in questions:
@@ -37,7 +48,7 @@ class QuestionBankStore:
                 raise ValueError('Question mode mismatch')
             values=dict(code=q.code,mode=mode,prompt=q.prompt,question_type='VERBAL')
             if isinstance(q,DareQuestion):
-                if any((q.prompt_image,q.solution_image,q.exemplar_file)):
+                if imported is None and any((q.prompt_image,q.solution_image,q.exemplar_file)):
                     raise ValueError('Built-in seeding does not support external assets')
                 values.update(question_type=q.question_type,topic=q.topic,
                               correct_answer=q.correct_answer,worked_solution=q.worked_solution,
@@ -50,29 +61,86 @@ class QuestionBankStore:
                        option_text=option,position=index,
                        is_correct=int(label==getattr(q,'correct_answer',None)))
             tx.add(m.QuestionBankItem,bank_id=bank_id,question_id=question_id,mode=mode)
+            if imported is not None:
+                for position,(path,role) in enumerate(self._asset_roles(q,imported.assets),1):
+                    tx.add(m.QuestionAsset,question_id=question_id,relative_path=path,
+                           content=imported.assets[path],asset_role=role,position=position,
+                           audience='PUBLIC' if role=='PROMPT_IMAGE' else 'ADMIN')
         return bank_id
+
+    @staticmethod
+    def _asset_roles(q,assets):
+        roles=[]
+        for path,role in ((q.prompt_image,'PROMPT_IMAGE'),(q.solution_image,'SOLUTION_IMAGE'),
+                          (q.exemplar_file,'EXEMPLAR')):
+            if path:
+                roles.append((path,role))
+        if q.exemplar_file:
+            for link in re.findall(r'!\[[^\]\n]*\]\(([^)\n]+)\)',assets[q.exemplar_file].decode('utf-8')):
+                path=posixpath.normpath(posixpath.join(posixpath.dirname(q.exemplar_file),link))
+                roles.append((path,'EXEMPLAR_IMAGE'))
+        return tuple(dict.fromkeys(roles))
+
+    def import_package(self,source):
+        loaded=load_bank(source)
+        bank=loaded.bank
+        if bank.bank_id.startswith('__builtin_'):
+            raise ValueError('Reserved built-in bank identifier')
+        # Persist only referenced assets; unused ZIP entries are not bank content.
+        paths={p for q in bank.questions for p,_ in self._asset_roles(q,loaded.assets)}
+        loaded=LoadedBank(bank,MappingProxyType({p:loaded.assets[p] for p in paths}))
+        with self.database.transaction() as tx:
+            return self._seed(tx,bank.bank_id,bank.bank_name,'DARE',bank.subject,
+                              bank.questions,imported=loaded)
+
+    def _read(self,tx,bank):
+        m=tx.models
+        result=[]
+        assets={}
+        if not bank.active:
+            return (),assets
+        for item in tx.list(m.QuestionBankItem,filters={'bank_id':bank.bank_id},
+                            order_by=(m.QuestionBankItem.question_id,)):
+            q=tx.require(m.Question,item.question_id)
+            if not q.active:
+                continue
+            roles={}
+            for asset in tx.list(m.QuestionAsset,filters={'question_id':q.question_id},
+                                 order_by=(m.QuestionAsset.position,)):
+                path=asset.relative_path
+                if path in assets and assets[path]!=asset.content:
+                    raise ValueError('Conflicting asset content')
+                assets[path]=asset.content
+                if asset.asset_role!='EXEMPLAR_IMAGE':
+                    if asset.asset_role in roles:
+                        raise ValueError('Multiple assets for single role')
+                    roles[asset.asset_role]=path
+            options=tuple(o.option_text for o in tx.list(m.QuestionOption,
+                          filters={'question_id':q.question_id},order_by=(m.QuestionOption.position,)))
+            if bank.mode=='TRUTH':
+                result.append(Question(q.code,'Truth',q.prompt,options))
+            else:
+                question=DareQuestion(q.code,'Dare',q.prompt,options,
+                    question_type=q.question_type,topic=q.topic or '',
+                    correct_answer=q.correct_answer,worked_solution=q.worked_solution or '',
+                    prompt_image=roles.get('PROMPT_IMAGE'),solution_image=roles.get('SOLUTION_IMAGE'),
+                    exemplar_file=roles.get('EXEMPLAR'),
+                    time_minutes=Decimal(q.time_seconds)/60 if q.time_seconds is not None else None)
+                _validate_assets(question,assets)
+                result.append(question)
+        return tuple(result),assets
 
     def questions(self,bank_id):
         with self.database.transaction() as tx:
-            m=tx.models
-            bank=tx.require(m.QuestionBank,bank_id)
-            if not bank.active:
-                return ()
-            result=[]
-            for item in tx.list(m.QuestionBankItem,filters={'bank_id':bank_id},
-                                order_by=(m.QuestionBankItem.question_id,)):
-                q=tx.require(m.Question,item.question_id)
-                if not q.active:
-                    continue
-                if tx.list(m.QuestionAsset,filters={'question_id':q.question_id}):
-                    raise ValueError('Asset-backed loading is not implemented yet')
-                options=tuple(o.option_text for o in tx.list(m.QuestionOption,
-                              filters={'question_id':q.question_id},order_by=(m.QuestionOption.position,)))
-                if bank.mode=='TRUTH':
-                    result.append(Question(q.code,'Truth',q.prompt,options))
-                else:
-                    result.append(DareQuestion(q.code,'Dare',q.prompt,options,
-                        question_type=q.question_type,topic=q.topic or '',
-                        correct_answer=q.correct_answer,worked_solution=q.worked_solution or '',
-                        time_minutes=Decimal(q.time_seconds)/60 if q.time_seconds is not None else None))
-            return tuple(result)
+            return self._read(tx,tx.require(tx.models.QuestionBank,bank_id))[0]
+
+    def loaded_bank(self,bank_id):
+        with self.database.transaction() as tx:
+            bank=tx.require(tx.models.QuestionBank,bank_id)
+            if bank.mode!='DARE':
+                raise ValueError('Expected Dare bank')
+            questions,assets=self._read(tx,bank)
+            domain=QuestionBank(bank.external_bank_id,bank.name,bank.subject,questions,
+                description=bank.description or '',format_version=bank.format_version,
+                default_time_minutes=Decimal(bank.default_time_seconds)/60 if bank.default_time_seconds is not None else None)
+            return LoadedBank(domain,MappingProxyType(assets))
