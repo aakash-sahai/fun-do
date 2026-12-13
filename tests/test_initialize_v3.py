@@ -219,3 +219,70 @@ def test_recovery_rejects_acknowledged_open_round(tmp_path):
         assert path.read_bytes()==before
     finally:
         engine.dispose()
+
+
+def test_recover_ready_restores_context(tmp_path):
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.configure(8)
+        c.configure_timers(2,4,True)
+        c.set_present(c.state.present[:3])
+        c.spin()
+        c._reveal(c.state.round_number,c.state.selection)
+        c.end_response()
+        c.complete_votes(1,0,0)
+        c.advance()
+        expected=c.state
+        sid=c.session_id
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:None,session_store=SessionStore(db,data))
+        before=path.read_bytes()
+        restored.recover_ready(sid)
+        assert path.read_bytes()==before
+        for key in ('phase','class_name','period','round_number','scores','present','truth_sectors','truth_duration','dare_duration','override_dare_duration'):
+            assert getattr(restored.state,key)==getattr(expected,key)
+        assert restored.session_id==sid and restored.round_id is None
+        assert restored.randomizer is not data.randomizer
+        restored.end()
+        assert restored.randomizer is data.randomizer
+        assert restored.session_store.master_data is data
+        restored.start('New','3')
+        assert all(score==0 for _,score in restored.state.scores)
+    finally:
+        engine.dispose()
+
+def test_recover_ready_rejects_open_round(tmp_path):
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.spin()
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:None,session_store=SessionStore(db,data))
+        old=restored.state
+        with pytest.raises(RuntimeError,match='Only READY'):
+            restored.recover_ready(c.session_id)
+        assert restored.state is old and restored.session_id is None
+        assert restored.session_store.master_data is data
+    finally:
+        engine.dispose()
+
+def test_recover_ready_historical_bank(tmp_path):
+    from pathlib import Path
+    path=initialize_v3(tmp_path/'game.db')
+    engine=make_engine(path)
+    try:
+        db=Database(engine)
+        historical=load_startup(db,dare_package=Path(__file__).parent/'fixtures'/'APPC_Sample_QB.zip')
+        c=SessionController(historical.randomizer,lambda *args:None,session_store=SessionStore(db,historical))
+        c.start('Historical','2')
+        startup=load_startup(db)
+        assert historical.dare_id!=startup.dare_id
+        restored=SessionController(startup.randomizer,lambda *args:None,session_store=SessionStore(db,startup))
+        restored.recover_ready(c.session_id)
+        assert restored.master_data.dare_id==historical.dare_id
+        assert restored.loaded_dare_bank==historical.dare
+        restored.end()
+        assert restored.loaded_dare_bank==startup.dare
+    finally:
+        engine.dispose()

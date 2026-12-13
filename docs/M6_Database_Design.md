@@ -143,3 +143,6 @@ Active-session configuration writes update runtime and global settings in one tr
 
 ### M6.6.3 — Recovery inspection
 `python -m database.recovery` opens a read-only SQLite connection and explicit read transaction. Frozen snapshots contain immutable scalar row mappings, historical bank identities, participant snapshots, rounds, attendance, votes, adjustments and leaderboard. Legacy sessions are classified separately. Recovery phase is derived from acknowledgement and latest round. Full question-object reconstruction and exact serialized field comparison are deferred to the master-data/selection recovery increments. No controller or UI resumption is enabled.
+
+### M6.6.4 — READY recovery
+`SessionController.recover_ready(session_id)` explicitly restores a validated READY session using historical internal bank IDs and participant snapshots. Startup context is retained and restored on end. No new session or round is created. UI wiring and question repetition history replay remain deferred; do not expose this programmatic method as a production resume control yet. Single-server ownership remains assumed.

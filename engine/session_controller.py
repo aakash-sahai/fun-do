@@ -21,6 +21,7 @@ class SessionController:
         self.wall_clock = wall_clock
         self.settings_store = settings_store
         self.session_store = session_store
+        self._startup_context = None
         self.session_id = None
         self.round_id = None
         self.unfinished_session = session_store.unfinished() if session_store is not None else None
@@ -54,6 +55,47 @@ class SessionController:
         self.session_store.abandon(session_id)
         self.unfinished_session = None
         self._publish()
+
+    def recover_ready(self, session_id):
+        """Explicit programmatic recovery; UI integration follows in M6.6.9."""
+        self._require(Phase.NO_SESSION)
+        if self.session_store is None or self.unfinished_session is None or self.unfinished_session[0]!=session_id:
+            raise RuntimeError('No matching unfinished session')
+        from database.recovery import read_snapshot
+        from database.startup import load_recovered
+        database=self.session_store.database
+        snapshot=read_snapshot(database.engine.url.database)
+        if snapshot is None or snapshot.session['session_id']!=session_id or snapshot.phase!='READY':
+            raise RuntimeError('Only READY sessions can be recovered in this increment')
+        data=load_recovered(database,snapshot)
+        session=snapshot.session
+        runtime=snapshot.runtime
+        # Prepare all values before changing controller or store context.
+        changes=dict(phase=Phase.READY,class_name=session['class_name_snapshot'],
+            period=session['period_snapshot'],round_number=session['next_round_number'],
+            scores=tuple((p['display_name'],p['total_score']) for p in snapshot.leaderboard),
+            present=tuple(p['display_name_snapshot'] for p in snapshot.participants if p['present']),
+            truth_sectors=runtime['truth_sectors'],truth_duration=runtime['truth_seconds'],
+            dare_duration=runtime['dare_seconds'],override_dare_duration=bool(runtime['override_dare']),
+            selection=None,student_revealed=False,round_labels=(),timer=None,
+            round_score=None,round_votes=None,draft_votes=(0,0,0))
+        if read_snapshot(database.engine.url.database)!=snapshot:
+            raise RuntimeError('Recovery snapshot changed; retry')
+        self._startup_context=(self.session_store.master_data,self.randomizer,self.repeat_questions,
+            self.state.truth_sectors,self.state.truth_duration,self.state.dare_duration,self.state.override_dare_duration)
+        self._use_master_data(data)
+        self.repeat_questions=bool(session['repeat_questions'])
+        self.session_id=session_id
+        self.round_id=None
+        self.unfinished_session=None
+        self._publish(**changes)
+
+    def _use_master_data(self,data):
+        self.master_data=data
+        self.session_store.master_data=data
+        self.randomizer=data.randomizer
+        self.loaded_truth_bank=data.truth
+        self.loaded_dare_bank=data.dare
 
     def start(self, class_name, period):
         self._require(Phase.NO_SESSION)
@@ -278,4 +320,14 @@ class SessionController:
             self.session_store.end(self.session_id)
             self.session_id = None
             self.round_id = None
-        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, student_revealed=False, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
+        settings={}
+        if self._startup_context is not None:
+            data,randomizer,repeat,n,truth,dare,override=self._startup_context
+            self._use_master_data(data)
+            self.randomizer=randomizer
+            self.repeat_questions=repeat
+            # Configuration changes during recovered play are global too.
+            if self.settings_store is None:
+                settings=dict(truth_sectors=n,truth_duration=truth,dare_duration=dare,override_dare_duration=override)
+            self._startup_context=None
+        self._publish(**settings,phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, student_revealed=False, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
