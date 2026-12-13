@@ -240,6 +240,29 @@ class DraftStore:
             payload=_question_payload(draft.mode,{'question_id':new_code},json.loads(q.payload_json))
             return self._append_question(tx,draft,payload)
 
+    def move_question(self,draft_id,question_id,*,expected_revision,direction):
+        """Swap with the adjacent question; boundary moves are read-only no-ops."""
+        if direction not in ('up','down'):
+            raise ValueError('Direction must be up or down')
+        with management_transaction(self.database) as tx:
+            draft=_editable_draft(tx,draft_id,expected_revision)
+            q=_question_row(tx,draft_id,question_id)
+            ordered=sorted(draft.questions,key=lambda r:r.position)
+            if [r.position for r in ordered]!=list(range(1,len(ordered)+1)):
+                raise ValueError('Draft question positions must be contiguous')
+            position=q.position
+            target=position+(-1 if direction=='up' else 1)
+            if not 1<=target<=len(ordered):
+                return _record(draft),_question_record(q)
+            neighbor_id=ordered[target-1].draft_question_id
+            model=tx.models.DraftQuestion
+            # SQLite checks UNIQUE immediately, so use a free positive slot.
+            tx.update(model,question_id,position=len(ordered)+1)
+            tx.update(model,neighbor_id,position=position)
+            moved=tx.update(model,question_id,position=target)
+            result=_question_record(moved)
+            return _record(_advance_revision(tx,draft)),result
+
     def delete_question(self,draft_id,question_id,*,expected_revision,confirmed=False):
         if confirmed is not True:
             raise ValueError('Explicit question deletion confirmation required')
