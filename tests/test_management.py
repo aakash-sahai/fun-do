@@ -25,17 +25,23 @@ def context(tmp_path):
 def test_roster_mutation_locked(context,operation):
     path,db,data,c=context
     roster=RosterStore(db)
+    class_id=roster.create_class('Regular','2')
+    student_id=roster.create_student('Regular student')
+    roster.enroll(class_id,student_id)
     c.start('APPC','2')
     before=path.read_bytes()
     actions={'class':lambda:roster.create_class('Other','3'),
              'student':lambda:roster.create_student('New'),
-             'enroll':lambda:roster.enroll(data.class_id,data.student_ids[0],active=False)}
+             'enroll':lambda:roster.enroll(class_id,student_id,active=False)}
     with pytest.raises(ManagementLocked):
         actions[operation]()
     assert path.read_bytes()==before
     assert len(roster.roster(data.class_id))==len(data.student_ids)
+    assert roster.get_enrollment(class_id,student_id).active
     c.end()
     actions[operation]()
+    if operation=='enroll':
+        assert not roster.get_enrollment(class_id,student_id).active
 
 def test_pending_recovery_lock(context):
     path,db,data,c=context
