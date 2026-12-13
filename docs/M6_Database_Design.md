@@ -161,3 +161,6 @@ Active-session configuration writes update runtime and global settings in one tr
 
 ### M6.6.9 — Administrator recovery
 The administrator panel displays read-only recovery status and exposes explicit Resume Session dispatch for all supported phases. Legacy sessions remain abandonment-only. Attendance options follow the active controller roster, and the projected game uses the current roster when no session is active. Existing question rendering resolves assets from the active historical bank context.
+
+### M6.6.10 — End-to-end verification
+Regression coverage includes repeated database reopen and unified resume across all recoverable phases in one historical-bank session, score and repetition continuity, audited VOID with independent score adjustment, and injected recovery write failure followed by retry. These tests exercise real SQLite persistence with deterministic clocks and random selection; browser acceptance is tracked separately. No schema or gameplay changes are required.

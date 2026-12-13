@@ -680,3 +680,150 @@ def test_resume_legacy_rejected(tmp_path):
         assert restored.recovery_status() is None
     finally:
         engine.dispose()
+
+
+def test_recovery_full_lifecycle(tmp_path):
+    from pathlib import Path
+    from datetime import datetime, timezone, timedelta
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    epoch=datetime(2026,1,1,tzinfo=timezone.utc)
+    now=[epoch]
+    class Rng:
+        def randrange(self,n): return 0
+        def choice(self,items): return items[0]
+    engine=make_engine(path)
+    db=Database(engine)
+    historical=load_startup(db,dare_package=Path(__file__).parent/'fixtures'/'APPC_Sample_QB.zip')
+    c=SessionController(historical.randomizer,lambda *args:None,
+        clock=lambda:100,wall_clock=lambda:now[0],session_store=SessionStore(db,historical))
+    c.configure_repetition(False)
+    c.start('Historical','2')
+    sid=c.session_id
+    def restart(phase):
+        nonlocal engine,db,c
+        assert report(path)[1]
+        assert read_snapshot(path).phase==phase
+        engine.dispose()
+        engine=make_engine(path)
+        db=Database(engine)
+        startup=load_startup(db)
+        c=SessionController(startup.randomizer,lambda *args:None,
+            clock=lambda:100,wall_clock=lambda:now[0],session_store=SessionStore(db,startup))
+        c.resume_session(sid)
+        c.randomizer.rng=Rng()
+        assert c.session_id==sid
+        assert c.loaded_dare_bank==historical.dare
+        assert report(path)[1]
+    try:
+        restart('READY')
+        c.configure(8)
+        c.spin()
+        first=c.state.selection
+        restart('SPINNING')
+        assert c.state.selection==first
+        c.pause_timer()
+        restart('RESPONDING')
+        assert c.state.timer.paused
+        c.resume_timer()
+        now[0]+=timedelta(seconds=1000)
+        restart('RESPONDING')
+        assert c.state.phase.value=='VOTING'
+        c.set_vote(0,1)
+        restart('VOTING')
+        assert c.state.draft_votes==(1,0,0)
+        c.submit_draft()
+        restart('ROUND_COMPLETE')
+        assert c.state.round_score==100
+        assert sum(score for _,score in c.state.scores)==100
+        with pytest.raises(RuntimeError):
+            c.submit_draft()
+        c.advance()
+        restart('READY')
+        c.spin()
+        assert c.state.selection.question.code!=first.question.code
+        c.abort()
+        c.advance()
+        c.configure(0)
+        c.spin()
+        dare=c.state.selection
+        restart('SPINNING')
+        assert c.state.selection==dare
+        c.end_response()
+        c.complete_votes(0,0,1)
+        restart('ROUND_COMPLETE')
+        assert c.state.round_score==-100
+        assert sum(score for _,score in c.state.scores)==0
+        snapshot=read_snapshot(path)
+        assert len(snapshot.rounds)==3
+        assert [r.record['phase'] for r in snapshot.rounds]==['SCORED','SKIPPED','SCORED']
+        assert [r.vote['score_delta'] for r in snapshot.rounds if r.vote]==[100,-100]
+        assert c.randomizer._used=={'Truth':{first.question.code},'Dare':{dare.question.code}}
+        c.end()
+        assert c.loaded_dare_bank!=historical.dare
+        assert read_snapshot(path) is None and report(path)[1]
+        c.start('New','3')
+        assert c.session_id!=sid
+        assert all(score==0 for _,score in c.state.scores)
+        assert not any(c.randomizer._used.values())
+        c.end()
+        assert report(path)[1]
+    finally:
+        engine.dispose()
+
+
+def test_recover_void_with_adjustment(tmp_path):
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=voting_recovery_fixture(path)
+    try:
+        c.complete_votes(1,0,0)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE round_votes SET voided_at=CURRENT_TIMESTAMP,void_reason='Test correction' WHERE round_id=?",(c.round_id,))
+            conn.exec_driver_sql("INSERT INTO score_adjustments(session_id,student_id,delta,reason) SELECT session_id,student_id,7,'Test adjustment' FROM game_rounds WHERE round_id=?",(c.round_id,))
+        before=read_snapshot(path)
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:pytest.fail('Unexpected callback'),session_store=SessionStore(db,data))
+        restored.resume_session(c.session_id)
+        assert restored.state.phase.value=='ROUND_COMPLETE'
+        assert restored.state.selection==c.state.selection
+        assert restored.state.round_score is None and restored.state.round_votes is None
+        assert sum(score for _,score in restored.state.scores)==7
+        assert before.rounds[-1].record['phase']=='VOID'
+        assert before.rounds[-1].vote['score_delta']==100
+        assert before.rounds[-1].vote['void_reason']=='Test correction'
+        assert read_snapshot(path)==before and report(path)[1]
+        restored.advance()
+        assert read_snapshot(path).phase=='READY'
+    finally:
+        engine.dispose()
+
+
+def test_resume_failure_retry(tmp_path):
+    from database.recovery import read_snapshot
+    from database.repository import ConstraintViolation
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.spin()
+        data=load_startup(db)
+        scheduled=[]
+        restored=SessionController(data.randomizer,lambda *args:scheduled.append(args),session_store=SessionStore(db,data))
+        before=read_snapshot(path)
+        old=restored.state
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TRIGGER fail_resume BEFORE UPDATE ON game_rounds BEGIN SELECT RAISE(ABORT,'failure'); END")
+        with pytest.raises(ConstraintViolation):
+            restored.resume_session(c.session_id)
+        assert restored.state is old and not scheduled
+        assert restored.unfinished_session[0]==c.session_id
+        assert restored.session_store.master_data is data
+        assert read_snapshot(path)==before
+        with engine.begin() as conn:
+            conn.exec_driver_sql('DROP TRIGGER fail_resume')
+        restored.resume_session(c.session_id)
+        assert len(scheduled)==1
+        assert restored.state.selection==c.state.selection
+        assert report(path)[1]
+    finally:
+        engine.dispose()
