@@ -228,6 +228,8 @@ class SessionController:
         counts = list(self.state.draft_votes)
         counts[index] = count
         if tuple(counts) != self.state.draft_votes:
+            if self.session_store is not None:
+                self.session_store.save_draft(self.round_id,counts)
             self._publish(draft_votes=tuple(counts))
 
     def evaluate_single_player(self, index, *, selection):

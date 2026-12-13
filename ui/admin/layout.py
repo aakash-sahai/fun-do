@@ -74,8 +74,15 @@ def build_admin(controller):
         except (ValueError, RuntimeError):
             pass
     def vote_change(index, event):
+        nonlocal updating
         if not updating:
             command(lambda: controller.set_vote(index, event.new, selection=vote_selection))
+            if votes[index].value != controller.state.draft_votes[index]:
+                updating = True
+                try:
+                    votes[index].value = controller.state.draft_votes[index]
+                finally:
+                    updating = False
             preview()
     for i, w in enumerate(votes):
         w.param.watch(lambda event, i=i: vote_change(i, event), 'value')

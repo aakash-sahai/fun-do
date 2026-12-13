@@ -162,6 +162,19 @@ class SessionStore:
                 values.update(phase='RESPONDING',revealed_at=revealed_at)
             tx.update(m.GameRound,round_id,**values)
 
+    def save_draft(self,round_id,counts):
+        counts=tuple(counts)
+        if len(counts)!=3 or any(type(n) is not int or not 0<=n<=2**63-1 for n in counts):
+            raise ValueError('Invalid draft vote counts')
+        with self.database.transaction() as tx:
+            m=tx.models
+            row=tx.require(m.GameRound,round_id)
+            session=tx.require(m.GameSession,row.session_id)
+            if session.status!='ACTIVE' or row.phase!='VOTING' or row.is_ghost:
+                raise RuntimeError('Round is not open for voting')
+            tx.update(m.GameRound,round_id,draft_up_count=counts[0],
+                      draft_neutral_count=counts[1],draft_down_count=counts[2])
+
     def score_round(self,round_id,state,counts,delta):
         with self.database.transaction() as tx:
             tx.add(tx.models.RoundVote,round_id=round_id,

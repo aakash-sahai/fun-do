@@ -119,3 +119,6 @@ Real temporary SQLite databases are closed and reopened with fresh engines and c
 
 ### M6.4.6a read-only diagnostics
 Run `python -m database.diagnostics --watch` in a second terminal. Default output includes global integrity checks, recent sessions, selected session rounds, latest timer/drafts and leaderboard. Options: `--db PATH`, `--session-id N`, `--interval SECONDS`, and mutually exclusive `--sessions`, `--rounds`, `--timer`, `--leaderboard`, `--audit`. Each refresh opens SQLite in read-only/query-only mode, reads a consistent transaction and closes it before sleeping. Exit codes: 0 success, 1 audit failure, 2 database/argument error, 130 interrupted. Drafts are persisted values only, not live UI drafts. No schema or gameplay changes.
+
+### M6.5.1 draft vote persistence
+Each changed vote input persists the complete three-count draft atomically before publishing controller state. Drafts are allowed to exceed eligible voters temporarily, preserving existing editing behavior; submission validates the final total. Failed writes restore the edited admin widget from authoritative controller state. Only ACTIVE non-Ghost VOTING rounds accept drafts. Existing score-registration and termination cleanup clear drafts. Diagnostics already exposes the persisted fields. Resumption remains deferred to M6.6.

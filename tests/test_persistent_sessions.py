@@ -460,3 +460,105 @@ def test_terminal_round_rejects_repeated_transition(setup):
     with pytest.raises(RuntimeError,match='Invalid round'):
         c.session_store.transition_round(c.round_id,'SKIPPED')
     c.end()
+
+
+def draft_row(db,key):
+    with db.transaction() as tx:
+        r=tx.require(tx.models.GameRound,key)
+        return (r.draft_up_count,r.draft_neutral_count,r.draft_down_count)
+
+
+def test_draft_commit_before_publish(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    observed=[]
+    c.subscribe(lambda state:observed.append((state.draft_votes,draft_row(db,c.round_id))))
+    c.set_vote(0,2)
+    c.set_vote(1,1)
+    c.set_vote(2,1)
+    c.set_vote(0,1)
+    assert observed==[(v,v) for v in [(2,0,0),(2,1,0),(2,1,1),(1,1,1)]]
+    c.set_vote(0,1)
+    assert len(observed)==4
+    with db.transaction() as tx:
+        assert tx.get(tx.models.RoundVote,c.round_id) is None
+    assert all(v==0 for _,v in c.state.scores)
+    c.submit_draft()
+    assert draft_row(db,c.round_id)==(0,0,0)
+    with db.transaction() as tx:
+        v=tx.require(tx.models.RoundVote,c.round_id)
+        assert (v.up_count,v.neutral_count,v.down_count,v.score_delta)==(1,1,1,50)
+
+
+@pytest.mark.parametrize('action',['abort','skip_scoring','abandon'])
+def test_persisted_draft_cleanup(setup,action):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,2)
+    assert draft_row(db,c.round_id)==(2,0,0)
+    if action=='abandon':
+        restarted=controller(db,data)
+        restarted.abandon_previous(c.session_id,confirmed=True)
+    else:
+        getattr(c,action)()
+    assert draft_row(db,c.round_id)==(0,0,0)
+    with db.transaction() as tx:
+        assert tx.get(tx.models.RoundVote,c.round_id) is None
+
+
+def test_draft_failure_preserves_state(setup):
+    from sqlalchemy import text
+    from database.repository import ConstraintViolation
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,1)
+    old=c.state
+    with db.engine.begin() as conn:
+        conn.execute(text("CREATE TRIGGER fail_draft BEFORE UPDATE OF draft_up_count ON game_rounds BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+    with pytest.raises(ConstraintViolation):
+        c.set_vote(0,2)
+    assert c.state is old and draft_row(db,c.round_id)==(1,0,0)
+
+
+def test_draft_invalid_and_stale(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    with pytest.raises(RuntimeError):
+        c.session_store.save_draft(c.round_id,(1,0,0))
+    callbacks[1]()
+    c.end_response()
+    for counts in [(1,2),(-1,0,0),(True,0,0),(1.5,0,0),(2**63,0,0)]:
+        with pytest.raises(ValueError):
+            c.session_store.save_draft(c.round_id,counts)
+    old=c.state.selection
+    c.abort()
+    with pytest.raises(RuntimeError):
+        c.session_store.save_draft(c.round_id,(1,0,0))
+    c.advance()
+    c.spin()
+    callbacks[-1]()
+    c.end_response()
+    with pytest.raises(RuntimeError,match='Stale round'):
+        c.set_vote(0,1,selection=old)
+    assert draft_row(db,c.round_id)==(0,0,0)
+
+
+def test_draft_allows_temporary_invalid_total(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,99)
+    assert draft_row(db,c.round_id)==(99,0,0)
+    with pytest.raises(ValueError):
+        c.submit_draft()
+    assert draft_row(db,c.round_id)==(99,0,0)
+    c.set_vote(0,1)
+    c.submit_draft()
+    assert draft_row(db,c.round_id)==(0,0,0)
