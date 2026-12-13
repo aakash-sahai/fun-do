@@ -49,6 +49,14 @@ class BankImportPreview:
     proposed_version: int
     active: bool
 
+class StaleBankPreview(ValueError):
+    """Publication state changed after preview."""
+
+@dataclass(frozen=True)
+class BankPublicationResult:
+    action: str
+    catalog: BankCatalogRecord
+
 def _catalog_mode(mode):
     if not isinstance(mode,str) or mode.upper() not in ('TRUTH','DARE'):
         raise ValueError('Mode must be TRUTH or DARE')
@@ -289,6 +297,28 @@ class QuestionBankStore:
         return BankImportPreview(loaded,mode,digest,action,
             self._version_record(tx,current) if current else None,
             version,bool(catalog.active) if catalog else True)
+
+    def commit_import(self,preview,*,confirmed=False):
+        """Publish reviewed content atomically, without reopening the package."""
+        if confirmed is not True:
+            raise ValueError('Explicit import confirmation required')
+        if not isinstance(preview,BankImportPreview):
+            raise ValueError('Valid bank import preview required')
+        mode=_catalog_mode(preview.mode)
+        loaded=self._prepare_import(preview.loaded,mode)
+        bank=loaded.bank
+        with management_transaction(self.database) as tx:
+            current=self._plan_import(tx,loaded,mode)
+            if current!=preview:
+                raise StaleBankPreview('Bank import preview changed; preview again')
+            key=self._seed(tx,bank.bank_id,bank.bank_name,mode,bank.subject,
+                           bank.questions,imported=loaded)
+            catalog=self._catalog_record(tx,tx.require(tx.models.BankCatalog,(bank.bank_id,mode)))
+            if (catalog.latest.bank_id!=key or catalog.latest.bank_version!=current.proposed_version
+                    or catalog.latest.source_hash!=current.source_hash or catalog.active!=current.active):
+                raise ValueError('Publication result differs from confirmed preview')
+            result=BankPublicationResult(current.action,catalog)
+        return result
 
     def _import_loaded(self,loaded,mode):
         loaded=self._prepare_import(loaded,mode)
