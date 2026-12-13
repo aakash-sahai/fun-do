@@ -827,3 +827,36 @@ def test_resume_failure_retry(tmp_path):
         assert report(path)[1]
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('existing',[False,True])
+def test_truth_import_cli_v3(tmp_path,existing,capsys):
+    from engine.truth_bank_loader import write_template
+    from database.import_truth import main
+    path=tmp_path/'game.db'
+    package=tmp_path/'truth.xlsx'
+    write_template(package,sample=True)
+    if existing:
+        initialize_v3(path)
+    main([str(package),'--db',str(path)])
+    assert 'Questions: 2' in capsys.readouterr().out
+    with closing(connect(path)) as conn:
+        assert conn.execute('PRAGMA user_version').fetchone()[0]==3
+    engine=make_engine(path)
+    try:
+        data=load_startup(Database(engine),truth_bank_id='TRUTH_SENIORS')
+        assert len(data.truth.bank.questions)==2
+    finally:
+        engine.dispose()
+
+def test_truth_import_cli_requires_explicit_migration(tmp_path):
+    from engine.truth_bank_loader import write_template
+    from database.import_truth import main
+    path=initialize_v2(tmp_path/'game.db')
+    package=tmp_path/'truth.xlsx'
+    write_template(package,sample=True)
+    before=path.read_bytes()
+    with pytest.raises(SystemExit) as exc:
+        main([str(package),'--db',str(path)])
+    assert exc.value.code==1
+    assert path.read_bytes()==before

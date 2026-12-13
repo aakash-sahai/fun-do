@@ -1,6 +1,6 @@
-# Math Truth or Dare — M5 release candidate
+# Math Truth or Dare — v0.6.0 release candidate
 
-Design specification v0.8 with [M5 implementation addendum](docs/M5_Release_Notes.md). Target release v0.5.0 (pending acceptance).
+See [M6 release notes](docs/M6_Release_Notes.md) and [database design history](docs/M6_Database_Design.md). Target release v0.6.0 (pending final acceptance).
 Python 3.11 or 3.12 recommended. Run commands from the project root.
 
 ## Setup and launch
@@ -39,7 +39,7 @@ The server binds to loopback; the admin route is not authenticated.
 Truth scores weight up/neutral/down as 100/50/0; Dare as 100/0/−100.
 Scores are averaged over votes cast and rounded to the nearest integer, ties away from zero.
 Both interfaces share server-owned state, including draft votes and cumulative scores.
-Browser refresh does not reset the session; server restart does.
+Browser refresh does not reset the session. After a server restart, explicitly resume or abandon the unfinished session from the admin page. Running timers account for downtime; paused timers retain their remaining time. Interrupted spins reveal the saved selection.
 
 ## Dare question banks
 
@@ -60,12 +60,40 @@ Dare duration precedence: enabled teacher override, individual question
 duration, bank default, then configured teacher default. Truth uses its own
 configured duration. Settings are locked during active rounds.
 
+## Truth question banks
+
+Generate and import a sample workbook (stop the server before standalone imports):
+
+```sh
+python -m engine.truth_bank_loader /tmp/Truth_Sample.xlsx --sample
+python -m database.import_truth /tmp/Truth_Sample.xlsx
+python app.py --truth-bank-id TRUTH_SENIORS
+```
+
+Truth supports XLSX or ZIP with QuestionBank.xlsx and prompt images. Use --truth-bank or --dare-bank to import at startup, or --truth-bank-id / --dare-bank-id to select a persisted external bank ID. Each mode's import and ID options are mutually exclusive. Bank selections apply per launch; historical sessions recover their original internal bank versions.
+
+## Database and migration
+
+The application initializes schema v3 automatically for a new database at data/math_truth_or_dare.db (or --db PATH). Canonical current DDL is database/schema_v2.sql plus database/schema_v3_extension.sql. The original schema.sql and initialize module are legacy.
+
+For an existing v2 database, stop all database users, then run:
+
+```sh
+python -m database.initialize_v3 --migrate
+```
+
+For an existing v1 database, first run python -m database.initialize_v2 --migrate, then the v3 migration. Use the same --db PATH on every command for a custom database. Migration retains .v1.bak and .v2.bak backups and refuses to overwrite them. V1 conversion rejects legacy gameplay and asset history that cannot be safely converted. Legacy active v2 sessions may be abandoned but not resumed. Do not delete backups or journal files to bypass migration errors.
+
+Inspect persistence without writing:
+
+```sh
+python -m database.diagnostics --audit
+python -m database.diagnostics --watch
+python -m database.recovery
+```
+
+Use --db PATH for a separate test database. Keep student data, database backups and exports out of Git. Back up offline before upgrades.
+
 ## Current limitations
 
-The roster and Truth bank are demo data. Dare banks can be imported at startup. SQLite persistence is M6; roster and bank management are M7. Panel sizing warnings and further UI polish are deferred to M8.
-
-## Database
-
-`database/schema.sql` is the canonical preliminary DDL. Optional initialization:
-`python -m database.initialize` (or `--db data/test.db` for a separate database).
-Gameplay does not yet use SQLite. Keep student data and exports out of Git.
+Single local server process, loopback only, no administrator authentication. Startup uses the demo roster; editable class and period are display labels. Roster and bank management and score correction UI are deferred to M7 or later. Duplicate display names are unsupported in gameplay. Recovered SKIPPED rounds use a neutral completion display because abort and skip share a persisted phase. UI polish is deferred to M8.

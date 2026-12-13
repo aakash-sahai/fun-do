@@ -245,3 +245,11 @@ __marimo__/
 # Python virtual environments
 .venv/
 venv/
+
+# Offline migration backups
+*.db.v1.bak
+*.db.v2.bak
+*.sqlite.v1.bak
+*.sqlite.v2.bak
+*.sqlite3.v1.bak
+*.sqlite3.v2.bak

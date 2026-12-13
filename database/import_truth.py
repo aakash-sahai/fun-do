@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 from config import DB_PATH
-from database.initialize_v2 import initialize_v2
+from database.initialize_v3 import initialize_v3
 from database.connection import make_engine
 from database.repository import Database
 from database.question_banks import QuestionBankStore
@@ -16,7 +16,7 @@ def main(argv=None):
     engine=None
     try:
         load_truth_bank(args.package)
-        engine=make_engine(initialize_v2(args.db))
+        engine=make_engine(initialize_v3(args.db))
         database=Database(engine)
         store=QuestionBankStore(database)
         key=store.import_truth(args.package)
