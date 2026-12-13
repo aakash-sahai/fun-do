@@ -24,8 +24,11 @@ def db():
 def round_(db, mode='TRUTH', ghost=False):
     bank = 1 if mode == 'TRUTH' else 2
     db.execute("""INSERT INTO game_rounds(round_id,session_id,round_number,student_id,is_ghost,mode,bank_id,question_id,question_snapshot_json,effective_seconds,student_index,mode_index,question_slot,wheel_labels_json,truth_sectors,timer_total_seconds,timer_source,phase,eligible_voters)
-    VALUES(1,1,1,?,?,?,?,?,'{}',60,0,0,0,'["A","Ghost"]',4,60,?,'VOTING',?)""",
+    VALUES(1,1,1,?,?,?,?,?,'{}',60,0,0,0,'["A","Ghost"]',4,60,?,'SPINNING',?)""",
     (None if ghost else 1,int(ghost),mode,bank,bank,'TRUTH_GLOBAL' if bank==1 else 'DARE_GLOBAL',0 if ghost else 8))
+    db.execute("UPDATE game_rounds SET phase='RESPONDING' WHERE round_id=1")
+    if not ghost:
+        db.execute("UPDATE game_rounds SET phase='VOTING' WHERE round_id=1")
 
 def vote(db, source, eligible, counts, score):
     db.execute("INSERT INTO round_votes(round_id,evaluation_source,eligible_voters,up_count,neutral_count,down_count,score_delta) VALUES(1,?,?,?,?,?,?)",(source,eligible,*counts,score))
@@ -90,6 +93,8 @@ def test_void(db):
         db.execute("UPDATE round_votes SET void_reason='Changed'")
 
 def test_duplicate_code(db):
+    db.execute('DELETE FROM session_participants')
+    db.execute('DELETE FROM game_sessions')
     db.execute("INSERT INTO questions(question_id,code,mode,question_type,prompt) VALUES(3,'D1','DARE','FRQ','Other')")
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO question_bank_items VALUES(2,3,'DARE')")
@@ -100,6 +105,8 @@ def test_foreign_key(db):
 
 @pytest.mark.parametrize('table,column', [('question_banks','default_time_seconds'),('questions','time_seconds')])
 def test_optional_duration(db,table,column):
+    db.execute('DELETE FROM session_participants')
+    db.execute('DELETE FROM game_sessions')
     key = 'bank_id' if table == 'question_banks' else 'question_id'
     for value in (None,90):
         db.execute(f'UPDATE {table} SET {column}=? WHERE {key}=2',(value,))
@@ -107,3 +114,62 @@ def test_optional_duration(db,table,column):
     for value in (0,-1,1.5,'invalid'):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(f'UPDATE {table} SET {column}=? WHERE {key}=2',(value,))
+
+@pytest.mark.parametrize('sql',[
+    "UPDATE question_banks SET name='Changed' WHERE bank_id=2",
+    "UPDATE questions SET prompt='Changed' WHERE question_id=2",
+    "DELETE FROM question_bank_items WHERE bank_id=2",
+    "INSERT INTO question_assets(question_id,relative_path,content,asset_role) VALUES(2,'images/a.png',X'01','PROMPT_IMAGE')",
+    "INSERT INTO question_options(question_id,option_label,option_text,position) VALUES(2,'A','Choice',1)",
+])
+def test_frozen_bank(db,sql):
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(sql)
+
+def test_new_bank_version(db):
+    db.execute("INSERT INTO question_banks(name,mode,external_bank_id,subject,bank_version) VALUES('New','DARE','D','Math',2)")
+    assert db.execute("SELECT count(*) FROM question_banks WHERE external_bank_id='D'").fetchone()==(2,)
+
+@pytest.mark.parametrize('sql',[
+    "UPDATE game_rounds SET phase='SPINNING'",
+    "UPDATE game_rounds SET phase='SCORED'",
+    "UPDATE game_rounds SET phase='GHOST_COMPLETE'",
+    "UPDATE game_rounds SET question_snapshot_json='{\"changed\":1}'",
+    "UPDATE game_sessions SET status='ENDED'",
+    "UPDATE game_sessions SET dare_bank_id=1",
+    "UPDATE game_rounds SET timer_deadline_utc='2026-12-13T00:00:00Z',paused_remaining_seconds=10",
+])
+def test_lifecycle_rejection(db,sql):
+    round_(db)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(sql)
+
+def test_close_after_skip(db):
+    round_(db)
+    db.execute("UPDATE game_rounds SET phase='SKIPPED'")
+    db.execute("UPDATE game_sessions SET status='ENDED'")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("UPDATE game_sessions SET status='ACTIVE'")
+
+def test_ghost_completion(db):
+    db.execute('UPDATE session_participants SET present=0 WHERE student_id<>1')
+    round_(db,ghost=True)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("UPDATE game_rounds SET phase='VOTING'")
+    db.execute("UPDATE game_rounds SET phase='GHOST_COMPLETE'")
+    assert db.execute('SELECT sum(total_score) FROM leaderboard').fetchone()==(0,)
+
+def test_duplicate_code_update(db):
+    db.execute('DELETE FROM session_participants')
+    db.execute('DELETE FROM game_sessions')
+    db.execute("INSERT INTO questions(question_id,code,mode,question_type,prompt) VALUES(3,'D2','DARE','FRQ','Other')")
+    db.execute("INSERT INTO question_bank_items VALUES(2,3,'DARE')")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("UPDATE questions SET code='D1' WHERE question_id=3")
+
+def test_adjustment_append_only(db):
+    db.execute("INSERT INTO score_adjustments(session_id,student_id,delta,reason) VALUES(1,1,10,'Correction')")
+    for sql in ('UPDATE score_adjustments SET delta=20','DELETE FROM score_adjustments'):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(sql)
+    assert db.execute('SELECT total_score FROM leaderboard WHERE student_id=1').fetchone()==(10,)

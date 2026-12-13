@@ -79,12 +79,12 @@ CREATE TABLE game_rounds (
  round_id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, round_number INTEGER NOT NULL CHECK(round_number>0),
  student_id INTEGER, is_ghost INTEGER NOT NULL DEFAULT 0 CHECK(is_ghost IN (0,1)), mode TEXT NOT NULL, bank_id INTEGER NOT NULL, question_id INTEGER NOT NULL,
  question_snapshot_json TEXT NOT NULL CHECK(json_valid(question_snapshot_json)), effective_seconds INTEGER NOT NULL CHECK(effective_seconds>0 AND typeof(effective_seconds)='integer'),
- student_index INTEGER NOT NULL CHECK(student_index>=0), mode_index INTEGER NOT NULL CHECK(mode_index BETWEEN 0 AND 7), question_slot INTEGER NOT NULL CHECK(question_slot BETWEEN 0 AND 11), wheel_labels_json TEXT NOT NULL CHECK(json_valid(wheel_labels_json) AND json_type(wheel_labels_json)='array' AND student_index<json_array_length(wheel_labels_json)), truth_sectors INTEGER NOT NULL CHECK(truth_sectors BETWEEN 0 AND 8),
+ student_index INTEGER NOT NULL CHECK(student_index>=0 AND typeof(student_index)='integer'), mode_index INTEGER NOT NULL CHECK(mode_index BETWEEN 0 AND 7 AND typeof(mode_index)='integer'), question_slot INTEGER NOT NULL CHECK(question_slot BETWEEN 0 AND 11 AND typeof(question_slot)='integer'), wheel_labels_json TEXT NOT NULL CHECK(json_valid(wheel_labels_json) AND json_type(wheel_labels_json)='array' AND student_index<json_array_length(wheel_labels_json)), truth_sectors INTEGER NOT NULL CHECK(truth_sectors BETWEEN 0 AND 8 AND typeof(truth_sectors)='integer'),
  timer_total_seconds INTEGER NOT NULL CHECK(timer_total_seconds>=effective_seconds AND typeof(timer_total_seconds)='integer'), draft_up_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_up_count>=0 AND typeof(draft_up_count)='integer'), draft_neutral_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_neutral_count>=0 AND typeof(draft_neutral_count)='integer'), draft_down_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_down_count>=0 AND typeof(draft_down_count)='integer'),
  timer_source TEXT NOT NULL CHECK(timer_source IN ('TRUTH_GLOBAL','DARE_GLOBAL','QUESTION','BANK_DEFAULT','OVERRIDE')),
  phase TEXT NOT NULL DEFAULT 'SPINNING' CHECK(phase IN ('SPINNING','RESPONDING','VOTING','SCORED','SKIPPED','VOID','GHOST_COMPLETE')),
  eligible_voters INTEGER NOT NULL CHECK(eligible_voters>=0 AND typeof(eligible_voters)='integer'), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- revealed_at TEXT, timer_deadline_utc TEXT, paused_remaining_seconds REAL CHECK(paused_remaining_seconds>=0),
+ revealed_at TEXT, timer_deadline_utc TEXT, paused_remaining_seconds REAL CHECK(paused_remaining_seconds>=0), CHECK(timer_deadline_utc IS NULL OR paused_remaining_seconds IS NULL),
  CHECK((is_ghost=1 AND student_id IS NULL AND eligible_voters=0) OR (is_ghost=0 AND student_id IS NOT NULL)), UNIQUE(session_id,round_number), UNIQUE(round_id,session_id),
  FOREIGN KEY(session_id,student_id) REFERENCES session_participants(session_id,student_id),
  FOREIGN KEY(bank_id,question_id,mode) REFERENCES question_bank_items(bank_id,question_id,mode)
@@ -145,5 +145,47 @@ CREATE VIEW leaderboard AS
  +coalesce((SELECT sum(a.delta) FROM score_adjustments a WHERE a.session_id=p.session_id AND a.student_id=p.student_id),0) AS total_score,
  (SELECT count(*) FROM game_rounds r JOIN round_votes v USING(round_id) WHERE r.session_id=p.session_id AND r.student_id=p.student_id AND v.voided_at IS NULL) AS scored_rounds
  FROM session_participants p;
+
+-- A bank version becomes immutable when referenced by any session.
+CREATE TRIGGER frozen_bank BEFORE UPDATE ON question_banks
+WHEN EXISTS(SELECT 1 FROM game_sessions WHERE truth_bank_id=OLD.bank_id OR dare_bank_id=OLD.bank_id)
+BEGIN SELECT RAISE(ABORT,'Bank version in use'); END;
+CREATE TRIGGER unique_code_update BEFORE UPDATE OF code ON questions
+WHEN EXISTS(SELECT 1 FROM question_bank_items a JOIN question_bank_items b ON a.bank_id=b.bank_id JOIN questions q ON q.question_id=b.question_id WHERE a.question_id=OLD.question_id AND b.question_id<>OLD.question_id AND q.code=NEW.code)
+BEGIN SELECT RAISE(ABORT,'Duplicate bank question code'); END;
+CREATE TRIGGER round_start_phase BEFORE INSERT ON game_rounds
+WHEN NEW.phase<>'SPINNING'
+BEGIN SELECT RAISE(ABORT,'Round must start spinning'); END;
+CREATE TRIGGER round_transition BEFORE UPDATE OF phase ON game_rounds
+WHEN NEW.phase<>OLD.phase AND NOT (
+ (OLD.phase='SPINNING' AND NEW.phase IN ('RESPONDING','SKIPPED')) OR
+ (OLD.phase='RESPONDING' AND (NEW.phase='SKIPPED' OR (NEW.phase='VOTING' AND OLD.is_ghost=0) OR (NEW.phase='GHOST_COMPLETE' AND OLD.is_ghost=1))) OR
+ (OLD.phase='VOTING' AND (NEW.phase='SKIPPED' OR (NEW.phase='SCORED' AND EXISTS(SELECT 1 FROM round_votes WHERE round_id=OLD.round_id AND voided_at IS NULL)))) OR
+ (OLD.phase='SCORED' AND NEW.phase='VOID' AND EXISTS(SELECT 1 FROM round_votes WHERE round_id=OLD.round_id AND voided_at IS NOT NULL))
+)
+BEGIN SELECT RAISE(ABORT,'Invalid round transition'); END;
+CREATE TRIGGER frozen_round_selection BEFORE UPDATE ON game_rounds
+WHEN NEW.round_id IS NOT OLD.round_id OR NEW.session_id IS NOT OLD.session_id OR NEW.round_number IS NOT OLD.round_number OR NEW.student_id IS NOT OLD.student_id OR NEW.is_ghost IS NOT OLD.is_ghost OR NEW.mode IS NOT OLD.mode OR NEW.bank_id IS NOT OLD.bank_id OR NEW.question_id IS NOT OLD.question_id OR NEW.question_snapshot_json IS NOT OLD.question_snapshot_json OR NEW.student_index IS NOT OLD.student_index OR NEW.mode_index IS NOT OLD.mode_index OR NEW.question_slot IS NOT OLD.question_slot OR NEW.wheel_labels_json IS NOT OLD.wheel_labels_json OR NEW.truth_sectors IS NOT OLD.truth_sectors OR NEW.effective_seconds IS NOT OLD.effective_seconds OR NEW.timer_source IS NOT OLD.timer_source
+BEGIN SELECT RAISE(ABORT,'Immutable round selection'); END;
+CREATE TRIGGER session_close BEFORE UPDATE OF status ON game_sessions
+WHEN NEW.status<>OLD.status AND (OLD.status<>'ACTIVE' OR EXISTS(SELECT 1 FROM game_rounds WHERE session_id=OLD.session_id AND phase IN ('SPINNING','RESPONDING','VOTING')))
+BEGIN SELECT RAISE(ABORT,'Invalid session closure'); END;
+CREATE TRIGGER frozen_session_identity BEFORE UPDATE ON game_sessions
+WHEN NEW.session_id IS NOT OLD.session_id OR NEW.class_id IS NOT OLD.class_id OR NEW.truth_bank_id IS NOT OLD.truth_bank_id OR NEW.dare_bank_id IS NOT OLD.dare_bank_id OR NEW.class_name_snapshot IS NOT OLD.class_name_snapshot OR NEW.period_snapshot IS NOT OLD.period_snapshot
+BEGIN SELECT RAISE(ABORT,'Immutable session identity'); END;
+CREATE TRIGGER freeze_question_bank_items_insert BEFORE INSERT ON question_bank_items WHEN EXISTS(SELECT 1 FROM game_sessions WHERE truth_bank_id=NEW.bank_id OR dare_bank_id=NEW.bank_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_bank_items_update BEFORE UPDATE ON question_bank_items WHEN EXISTS(SELECT 1 FROM game_sessions WHERE truth_bank_id=OLD.bank_id OR dare_bank_id=OLD.bank_id) OR EXISTS(SELECT 1 FROM game_sessions WHERE truth_bank_id=NEW.bank_id OR dare_bank_id=NEW.bank_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_bank_items_delete BEFORE DELETE ON question_bank_items WHEN EXISTS(SELECT 1 FROM game_sessions WHERE truth_bank_id=OLD.bank_id OR dare_bank_id=OLD.bank_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_questions_update BEFORE UPDATE ON questions WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=OLD.question_id) OR EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=NEW.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_questions_delete BEFORE DELETE ON questions WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=OLD.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_options_insert BEFORE INSERT ON question_options WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=NEW.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_options_update BEFORE UPDATE ON question_options WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=OLD.question_id) OR EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=NEW.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_options_delete BEFORE DELETE ON question_options WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=OLD.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_assets_insert BEFORE INSERT ON question_assets WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=NEW.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_assets_update BEFORE UPDATE ON question_assets WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=OLD.question_id) OR EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=NEW.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER freeze_question_assets_delete BEFORE DELETE ON question_assets WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN game_sessions s ON s.truth_bank_id=i.bank_id OR s.dare_bank_id=i.bank_id WHERE i.question_id=OLD.question_id) BEGIN SELECT RAISE(ABORT,'Bank content in use'); END;
+CREATE TRIGGER membership_no_update BEFORE UPDATE ON question_bank_items BEGIN SELECT RAISE(ABORT,'Replace unused membership by delete and insert'); END;
+CREATE TRIGGER adjustment_no_update BEFORE UPDATE ON score_adjustments BEGIN SELECT RAISE(ABORT,'Append correction instead'); END;
+CREATE TRIGGER adjustment_no_delete BEFORE DELETE ON score_adjustments BEGIN SELECT RAISE(ABORT,'Append correction instead'); END;
 PRAGMA user_version=2;
 COMMIT;
