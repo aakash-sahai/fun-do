@@ -13,6 +13,11 @@ from ui.components.header import build_header, update_header
 def build_admin(controller):
     name = pn.widgets.TextInput(name='Class name',value='AP Precalculus', sizing_mode='stretch_width')
     period = pn.widgets.TextInput(name='Period',value='2', width=90)
+    setup = None
+    if controller.session_store is not None and hasattr(controller.session_store.database.models,'SessionPreferences'):
+        from ui.admin.session_setup import build_session_setup
+        setup, proposed, render_setup = build_session_setup(controller.session_store.database)
+    setup_locked = None
     odds = pn.widgets.IntSlider(name='Truth sectors (out of 8)',start=0,end=8,value=controller.state.truth_sectors)
     probability = pn.pane.Str('')
     repeat = pn.widgets.Checkbox(name='Allow repeated questions',value=controller.repeat_questions)
@@ -42,7 +47,10 @@ def build_admin(controller):
     timer_settings, render_timer_settings = build_timer_settings(controller, command)
     def toggle_session():
         if controller.state.phase == Phase.NO_SESSION:
-            controller.start(name.value, period.value)
+            if setup is not None:
+                controller.start_selected(preferences=proposed())
+            else:
+                controller.start(name.value, period.value)
         else:
             controller.end()
     start = button('START SESSION', toggle_session)
@@ -61,7 +69,7 @@ def build_admin(controller):
                          recovery_message,
                          recovery_status,resume_session,
                          confirm_abandon,abandon,visible=False)
-    header, header_context = build_header(name, period, start)
+    header, header_context = build_header(start) if setup is not None else build_header(name, period, start)
     spin = button('Spin',controller.spin)
     complete = pn.widgets.Button(name='Submit votes',button_type='primary',disabled=True)
     skip = pn.widgets.Button(name='Skip scoring',button_type='primary',disabled=True)
@@ -124,7 +132,7 @@ def build_admin(controller):
             command(lambda:controller.configure(event.new))
     odds.param.watch(change,'value')
     def render(state):
-        nonlocal updating, vote_selection, displayed_selection, recovery_id, complete, skip, votes
+        nonlocal updating, vote_selection, displayed_selection, recovery_id, complete, skip, votes, setup_locked
         updating = True
         try:
             p = state.phase
@@ -135,6 +143,12 @@ def build_admin(controller):
             start.disabled = p not in (Phase.NO_SESSION, Phase.READY, Phase.ROUND_COMPLETE)
             pending = getattr(controller,'unfinished_session',None) if p == Phase.NO_SESSION else None
             recovery.visible = pending is not None
+            if setup is not None:
+                locked = p != Phase.NO_SESSION or pending is not None
+                if locked != setup_locked:
+                    render_setup(locked)
+                    setup_locked = locked
+                setup.visible = p == Phase.NO_SESSION
             if pending is not None:
                 key, class_label, period_label, started = pending
                 if recovery_id != key:
@@ -220,4 +234,4 @@ def build_admin(controller):
     bind(controller,pn.state.curdoc,render)
     controls = pn.Column(odds,probability,repeat,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
     body = pn.Row(controls, board, sizing_mode="stretch_width")
-    return pn.Column(header, error, recovery, body, sizing_mode="stretch_width")
+    return pn.Column(header, error, recovery, *([setup] if setup is not None else []), body, sizing_mode="stretch_width")
