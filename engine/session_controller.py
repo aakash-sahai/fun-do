@@ -63,6 +63,9 @@ class SessionController:
     def recover_spin(self, session_id):
         return self._recover(session_id, 'SPINNING')
 
+    def recover_timer(self, session_id):
+        return self._recover(session_id, 'RESPONDING')
+
     def _recover(self, session_id, expected_phase):
         """Explicit programmatic recovery; UI integration follows in M6.6.9."""
         self._require(Phase.NO_SESSION)
@@ -88,24 +91,41 @@ class SessionController:
             round_score=None,round_votes=None,draft_votes=(0,0,0))
         round_id=None
         timer=None
-        if expected_phase=='SPINNING':
+        expired_phase=None
+        if expected_phase in ('SPINNING','RESPONDING'):
             from database.recovery import restore_selection
             row=snapshot.rounds[-1].record
             selection=restore_selection(data,row)
             round_id=row['round_id']
-            duration=row['effective_seconds']
             now=self.wall_clock()
-            timer=Countdown(duration,self.clock()+duration)
-            changes.update(phase=Phase.QUESTION_REVEALED,round_number=row['round_number'],
+            phase=Phase.QUESTION_REVEALED
+            if expected_phase=='SPINNING':
+                duration=row['effective_seconds']
+                timer=Countdown(duration,self.clock()+duration)
+            else:
+                total=row['timer_total_seconds']
+                if row['paused_remaining_seconds'] is not None:
+                    timer=Countdown(total,None,row['paused_remaining_seconds'])
+                else:
+                    remaining=(datetime.fromisoformat(row['timer_deadline_utc'])-now).total_seconds()
+                    if remaining>0:
+                        timer=Countdown(total,self.clock()+min(total,remaining))
+                    else:
+                        timer=Countdown(total,None,0,True)
+                        expired_phase='GHOST_COMPLETE' if selection.is_ghost else 'VOTING'
+                        phase=Phase.ROUND_COMPLETE if selection.is_ghost else Phase.VOTING
+            changes.update(phase=phase,round_number=row['round_number'],
                 selection=selection,student_revealed=True,timer=timer,
                 round_labels=tuple(json.loads(row['wheel_labels_json'])))
             if not session['repeat_questions']:
                 data.randomizer.mark_revealed(selection)
         if read_snapshot(database.engine.url.database)!=snapshot:
             raise RuntimeError('Recovery snapshot changed; retry')
-        if timer is not None:
+        if expected_phase=='SPINNING':
             self.session_store.save_timer(round_id,timer.total,
                 (now+timedelta(seconds=timer.total)).isoformat(),None,revealed_at=now.isoformat())
+        if expired_phase is not None:
+            self.session_store.transition_round(round_id,expired_phase)
         self._startup_context=(self.session_store.master_data,self.randomizer,self.repeat_questions,
             self.state.truth_sectors,self.state.truth_duration,self.state.dare_duration,self.state.override_dare_duration)
         self._use_master_data(data)
@@ -114,7 +134,7 @@ class SessionController:
         self.round_id=round_id
         self.unfinished_session=None
         self._publish(**changes)
-        if timer is not None:
+        if timer is not None and timer.deadline is not None:
             self.schedule(max(0,timer.deadline-self.clock()),lambda: self._expire(timer))
 
     def _use_master_data(self,data):

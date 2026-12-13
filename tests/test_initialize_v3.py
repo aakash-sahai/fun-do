@@ -363,3 +363,108 @@ def test_recover_spin_rejects_full_snapshot_mismatch(tmp_path):
         assert restored.state is old and restored.session_id is None
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('paused',[False,True])
+def test_recover_timer_remaining(tmp_path,paused):
+    from datetime import datetime,timezone,timedelta
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        epoch=datetime(2026,1,1,tzinfo=timezone.utc)
+        c.clock=lambda:100
+        c.wall_clock=lambda:epoch
+        c.configure(8)
+        c.spin()
+        c._reveal(c.state.round_number,c.state.selection)
+        c.extend_timer()
+        c.clock=lambda:110
+        c.wall_clock=lambda:epoch+timedelta(seconds=10)
+        if paused:
+            c.pause_timer()
+        snapshot=read_snapshot(path)
+        data=load_startup(db)
+        scheduled=[]
+        restored=SessionController(data.randomizer,lambda *args:scheduled.append(args),
+            clock=lambda:500,wall_clock=lambda:epoch+timedelta(seconds=40),
+            session_store=SessionStore(db,data))
+        before=path.read_bytes()
+        restored.recover_timer(c.session_id)
+        assert restored.state.selection==c.state.selection
+        assert restored.state.timer.total==90
+        assert restored.state.timer.remaining(500)==(80 if paused else 50)
+        assert restored.state.timer.paused==paused
+        assert len(scheduled)==(0 if paused else 1)
+        assert read_snapshot(path)==snapshot and path.read_bytes()==before
+    finally:
+        engine.dispose()
+
+@pytest.mark.parametrize('ghost',[False,True])
+def test_recover_timer_expired(tmp_path,ghost):
+    from datetime import datetime,timezone,timedelta
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        epoch=datetime(2026,1,1,tzinfo=timezone.utc)
+        c.clock=lambda:100
+        c.wall_clock=lambda:epoch
+        c.configure(8)
+        if ghost:
+            c.set_present(c.state.present[:1])
+            # Select Ghost deterministically using the existing randomizer RNG.
+            class Rng:
+                def randrange(self,n):
+                    return 1 if n==2 else 0
+                def choice(self,items):
+                    return items[0]
+            c.randomizer.rng=Rng()
+        c.spin()
+        assert c.state.selection.is_ghost==ghost
+        c._reveal(c.state.round_number,c.state.selection)
+        snapshot=read_snapshot(path)
+        data=load_startup(db)
+        scheduled=[]
+        restored=SessionController(data.randomizer,lambda *args:scheduled.append(args),
+            clock=lambda:500,wall_clock=lambda:epoch+timedelta(seconds=60),
+            session_store=SessionStore(db,data))
+        restored.recover_timer(c.session_id)
+        assert restored.state.phase.value==('ROUND_COMPLETE' if ghost else 'VOTING')
+        assert restored.state.timer.finished and not scheduled
+        assert restored.state.scores==c.state.scores
+        after=read_snapshot(path)
+        assert after.rounds[-1].record['phase']==('GHOST_COMPLETE' if ghost else 'VOTING')
+        assert after.rounds[-1].record['revealed_at']==snapshot.rounds[-1].record['revealed_at']
+        assert after.rounds[-1].vote is None
+    finally:
+        engine.dispose()
+
+def test_recover_expired_timer_rollback(tmp_path):
+    from datetime import datetime,timezone,timedelta
+    from database.repository import ConstraintViolation
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        epoch=datetime(2026,1,1,tzinfo=timezone.utc)
+        c.wall_clock=lambda:epoch
+        c.configure(8)
+        c.spin()
+        c._reveal(c.state.round_number,c.state.selection)
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:None,
+            wall_clock=lambda:epoch+timedelta(seconds=120),session_store=SessionStore(db,data))
+        old=restored.state
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TRIGGER fail_expire BEFORE UPDATE ON game_rounds BEGIN SELECT RAISE(ABORT,'failure'); END")
+        with pytest.raises(ConstraintViolation):
+            restored.recover_timer(c.session_id)
+        assert restored.state is old and restored.session_id is None
+        assert read_snapshot(path).phase=='RESPONDING'
+        with engine.begin() as conn:
+            conn.exec_driver_sql('DROP TRIGGER fail_expire')
+        restored.recover_timer(c.session_id)
+        assert read_snapshot(path).phase=='VOTING'
+    finally:
+        engine.dispose()

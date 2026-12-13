@@ -149,3 +149,6 @@ Active-session configuration writes update runtime and global settings in one tr
 
 ### M6.6.5 — Interrupted spin
 `recover_spin(session_id)` restores the persisted selection, validates all question fields (normalizing numeric Decimal minute representation), commits reveal and a fresh deadline using the saved effective seconds, publishes QUESTION_REVEALED and schedules one countdown. No spin replay or new round. Full prior repetition replay and UI integration remain deferred.
+
+### M6.6.6 — Countdown recovery
+`recover_timer(session_id)` restores RESPONDING using the persisted total and frozen remaining seconds or UTC deadline. Future deadlines map to monotonic time, capped at the saved total for backwards wall-clock changes. Running and paused recovery do not write the database. Expired rounds transition before publication to VOTING or GHOST_COMPLETE, retaining reveal timestamp and registering no score. Only running timers schedule callbacks.
