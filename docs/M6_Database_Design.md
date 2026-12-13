@@ -152,3 +152,6 @@ Active-session configuration writes update runtime and global settings in one tr
 
 ### M6.6.6 — Countdown recovery
 `recover_timer(session_id)` restores RESPONDING using the persisted total and frozen remaining seconds or UTC deadline. Future deadlines map to monotonic time, capped at the saved total for backwards wall-clock changes. Running and paused recovery do not write the database. Expired rounds transition before publication to VOTING or GHOST_COMPLETE, retaining reveal timestamp and registering no score. Only running timers schedule callbacks.
+
+### M6.6.7 — Voting recovery
+`recover_voting(session_id)` restores VOTING with a finished countdown and the exact three persisted draft counts, including invalid totals. Recovery is read-only and schedules no callback. Current attendance determines eligibility; existing submission, teacher evaluation, skip and abort commands retain their transactional validation.

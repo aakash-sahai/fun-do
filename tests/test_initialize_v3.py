@@ -468,3 +468,88 @@ def test_recover_expired_timer_rollback(tmp_path):
         assert read_snapshot(path).phase=='VOTING'
     finally:
         engine.dispose()
+
+
+def voting_recovery_fixture(path):
+    engine,db,c=start(path)
+    c.configure(8)
+    c.spin()
+    c._reveal(c.state.round_number,c.state.selection)
+    c.end_response()
+    return engine,db,c
+
+def recover_voting_controller(db,c):
+    data=load_startup(db)
+    scheduled=[]
+    restored=SessionController(data.randomizer,lambda *args:scheduled.append(args),
+                               session_store=SessionStore(db,data))
+    restored.recover_voting(c.session_id)
+    assert not scheduled
+    return restored
+
+def test_recover_voting_invalid_draft_and_submit(tmp_path):
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=voting_recovery_fixture(path)
+    try:
+        c.set_vote(0,99)
+        c.set_vote(1,2)
+        c.set_vote(2,1)
+        before=read_snapshot(path)
+        restored=recover_voting_controller(db,c)
+        assert read_snapshot(path)==before
+        assert restored.state.selection==c.state.selection
+        assert restored.state.round_labels==c.state.round_labels
+        assert restored.state.timer.finished
+        assert restored.state.draft_votes==(99,2,1)
+        assert restored.state.scores==c.state.scores
+        with pytest.raises(ValueError):
+            restored.submit_draft()
+        assert read_snapshot(path)==before
+        for i,n in enumerate((1,0,0)):
+            restored.set_vote(i,n)
+        restored.submit_draft()
+        assert restored.state.round_score==100
+        assert read_snapshot(path).rounds[-1].vote['score_delta']==100
+        with pytest.raises(RuntimeError):
+            restored.submit_draft()
+        assert report(path)[1]
+    finally:
+        engine.dispose()
+
+def test_recover_voting_teacher_evaluation(tmp_path):
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=voting_recovery_fixture(path)
+    try:
+        c.set_present((c.state.selection.student,))
+        restored=recover_voting_controller(db,c)
+        assert restored.state.teacher_evaluation and restored.state.eligible_voters==1
+        restored.evaluate_single_player(1,selection=restored.state.selection)
+        assert restored.state.round_score==50
+        from database.recovery import read_snapshot
+        assert read_snapshot(path).rounds[-1].vote['evaluation_source']=='TEACHER'
+    finally:
+        engine.dispose()
+
+@pytest.mark.parametrize('command',['skip_scoring','abort'])
+def test_recover_voting_skip_or_abort(tmp_path,command):
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=voting_recovery_fixture(path)
+    try:
+        c.set_vote(0,1)
+        c.set_present(tuple(s for s in c.state.present if s!=c.state.selection.student))
+        restored=recover_voting_controller(db,c)
+        assert restored.state.present==c.state.present
+        assert restored.state.draft_votes==(1,0,0)
+        with pytest.raises(ValueError):
+            restored.submit_draft()
+        getattr(restored,command)()
+        snapshot=read_snapshot(path)
+        assert snapshot.rounds[-1].record['phase']=='SKIPPED'
+        assert snapshot.rounds[-1].vote is None
+        assert restored.state.scores==c.state.scores
+        restored.advance()
+        assert read_snapshot(path).phase=='READY'
+    finally:
+        engine.dispose()

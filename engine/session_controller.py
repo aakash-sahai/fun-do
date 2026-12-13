@@ -66,6 +66,9 @@ class SessionController:
     def recover_timer(self, session_id):
         return self._recover(session_id, 'RESPONDING')
 
+    def recover_voting(self, session_id):
+        return self._recover(session_id, 'VOTING')
+
     def _recover(self, session_id, expected_phase):
         """Explicit programmatic recovery; UI integration follows in M6.6.9."""
         self._require(Phase.NO_SESSION)
@@ -92,7 +95,7 @@ class SessionController:
         round_id=None
         timer=None
         expired_phase=None
-        if expected_phase in ('SPINNING','RESPONDING'):
+        if expected_phase in ('SPINNING','RESPONDING','VOTING'):
             from database.recovery import restore_selection
             row=snapshot.rounds[-1].record
             selection=restore_selection(data,row)
@@ -102,6 +105,10 @@ class SessionController:
             if expected_phase=='SPINNING':
                 duration=row['effective_seconds']
                 timer=Countdown(duration,self.clock()+duration)
+            elif expected_phase=='VOTING':
+                phase=Phase.VOTING
+                timer=Countdown(row['timer_total_seconds'],None,0,True)
+                changes['draft_votes']=tuple(row[k] for k in ('draft_up_count','draft_neutral_count','draft_down_count'))
             else:
                 total=row['timer_total_seconds']
                 if row['paused_remaining_seconds'] is not None:
