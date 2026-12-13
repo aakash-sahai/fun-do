@@ -18,6 +18,7 @@ class Selection:
     student_index: int
     mode_index: int
     question_slot: int
+    is_ghost: bool = False
 
 def mode_labels(n):
     if type(n) is not int or not 0 <= n <= 8:
@@ -42,11 +43,17 @@ class Randomizer:
             if len({q.code for q in bank}) != len(bank):
                 raise ValueError('Duplicate question code')
 
-    def select(self, truth_sectors=4):
+    def select(self, truth_sectors=4, *, present=None):
+        students = self.students if present is None else tuple(present)
+        if not students:
+            raise ValueError("No students present")
+        ghost = len(students) == 1
+        if ghost:
+            students += ("Ghost",)
         labels = mode_labels(truth_sectors)
-        student_index = self.rng.randrange(len(self.students))
+        student_index = self.rng.randrange(len(students))
         mode_index = self.rng.randrange(8)
         mode = labels[mode_index]
         question = self.rng.choice(self.banks[mode])
-        return Selection(self.students[student_index], mode, question,
-                         student_index, mode_index, self.rng.randrange(self.slots))
+        return Selection(students[student_index], mode, question,
+                         student_index, mode_index, self.rng.randrange(self.slots), ghost and student_index == 1)

@@ -1,6 +1,8 @@
 """In-memory authoritative state; schedule and commands run on server IOLoop."""
 from dataclasses import replace
 from time import monotonic
+from engine.timer import Countdown
+from engine.scoring import normalized_score
 from engine.state import State, Phase
 from engine.randomizer import mode_labels
 
@@ -35,7 +37,7 @@ class SessionController:
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
-        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=0, selection=None)
+        self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=1, selection=None, present=self.randomizer.students, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def configure(self, n):
         self._require(Phase.NO_SESSION, Phase.READY)
@@ -43,28 +45,116 @@ class SessionController:
         if n != self.state.truth_sectors:
             self._publish(truth_sectors=n)
 
+    def set_present(self, students):
+        self._require(Phase.READY, Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING, Phase.ROUND_COMPLETE)
+        students = tuple(students)
+        if len(set(students)) != len(students) or not set(students) <= set(self.randomizer.students):
+            raise ValueError("Invalid attendance")
+        present = tuple(s for s in self.randomizer.students if s in students)
+        if present != self.state.present:
+            self._publish(present=present)
+
+    def abort(self):
+        self._require(Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING)
+        self._publish(phase=Phase.ROUND_COMPLETE, selection=None, student_revealed=False, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
+
     def spin(self):
         self._require(Phase.READY)
-        selection = self.randomizer.select(self.state.truth_sectors)
-        number = self.state.round_number+1
-        self._publish(phase=Phase.SPINNING, selection=selection, round_number=number, started=self.clock())
+        selection = self.randomizer.select(self.state.truth_sectors, present=self.state.present)
+        number = self.state.round_number
+        self._publish(phase=Phase.SPINNING, selection=selection, student_revealed=False, round_number=number, started=self.clock(), round_labels=self.state.wheel_labels)
+        self.schedule(DURATIONS[0], lambda: self._student_stop(number, selection))
         self.schedule(max(DURATIONS), lambda: self._reveal(number, selection))
+
+    def _student_stop(self, number, selection):
+        if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
+            self._publish(student_revealed=True)
 
     def _reveal(self, number, selection):
         if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
-            self._publish(phase=Phase.QUESTION_REVEALED)
+            duration = 60 if selection.mode == "Truth" else 180
+            self._set_timer(Countdown(duration, self.clock()+duration), phase=Phase.QUESTION_REVEALED, student_revealed=True)
 
-    def complete(self, delta):
+    def _set_timer(self, timer, **changes):
+        self._publish(timer=timer, **changes)
+        if timer.deadline is not None:
+            self.schedule(max(0, timer.deadline-self.clock()), lambda: self._expire(timer))
+
+    def _expire(self, timer):
+        if self.state.timer is not timer or self.state.phase != Phase.QUESTION_REVEALED:
+            return
+        if timer.remaining(self.clock()) > 0:
+            self.schedule(timer.remaining(self.clock()), lambda: self._expire(timer))
+            return
+        self.end_response()
+
+    def _active_timer(self):
         self._require(Phase.QUESTION_REVEALED)
-        if type(delta) is not int:
-            raise ValueError('Integer score required')
+        timer = self.state.timer
+        if timer is None or timer.finished:
+            raise RuntimeError("No active countdown")
+        return timer
+
+    def pause_timer(self):
+        t = self._active_timer()
+        if t.paused: raise RuntimeError("Already paused")
+        remaining = t.remaining(self.clock())
+        if remaining <= 0: return self.end_response()
+        self._set_timer(Countdown(t.total, None, remaining))
+
+    def resume_timer(self):
+        t = self._active_timer()
+        if not t.paused: raise RuntimeError("Not paused")
+        self._set_timer(Countdown(t.total, self.clock()+t.frozen))
+
+    def extend_timer(self):
+        t = self._active_timer()
+        if t.remaining(self.clock()) <= 0: return self.end_response()
+        self._set_timer(Countdown(t.total+30, None if t.paused else t.deadline+30, t.frozen+30 if t.paused else 0))
+
+    def end_response(self):
+        t = self._active_timer()
+        self._publish(timer=Countdown(t.total, None, 0, True), phase=Phase.ROUND_COMPLETE if self.state.selection.is_ghost else Phase.VOTING)
+
+    def preview_votes(self, up, neutral, down):
+        self._require(Phase.VOTING)
+        selection = self.state.selection
+        if selection.is_ghost:
+            raise ValueError("Ghost cannot receive votes")
+        if selection.student not in self.state.present:
+            raise ValueError("Selected student is absent; abort round")
+        return normalized_score(selection.mode, up, neutral, down, self.state.eligible_voters)
+
+    def set_vote(self, index, count, *, selection=None):
+        self._require(Phase.VOTING)
+        if selection is not None and selection is not self.state.selection:
+            raise RuntimeError('Stale round')
+        if type(index) is not int or index not in range(3) or type(count) is not int or count < 0:
+            raise ValueError('Invalid vote count')
+        counts = list(self.state.draft_votes)
+        counts[index] = count
+        if tuple(counts) != self.state.draft_votes:
+            self._publish(draft_votes=tuple(counts))
+
+    def submit_draft(self, *, selection=None):
+        if selection is not None and selection is not self.state.selection:
+            raise RuntimeError('Stale round')
+        self.complete_votes(*self.state.draft_votes)
+
+    def complete_votes(self, up, neutral, down):
+        delta = self.preview_votes(up, neutral, down)
         student = self.state.selection.student
-        self._publish(phase=Phase.ROUND_COMPLETE, scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
+        self._publish(phase=Phase.ROUND_COMPLETE, timer=None, round_score=delta,
+                      round_votes=(up, neutral, down), draft_votes=(0,0,0), scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
+
+    def skip_scoring(self):
+        self._require(Phase.VOTING)
+        self._publish(phase=Phase.ROUND_COMPLETE, timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def advance(self):
         self._require(Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.READY, selection=None)
+        self._publish(phase=Phase.READY, round_number=self.state.round_number+1, selection=None, student_revealed=False, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def end(self):
         self._require(Phase.READY, Phase.ROUND_COMPLETE)
-        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0)
+        self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, student_revealed=False, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))

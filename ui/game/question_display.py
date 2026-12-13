@@ -41,7 +41,8 @@ def build_question_display(selection):
         ),
 
         pn.pane.Markdown(
-            'Respond verbally.'
+            ('Teacher’s turn! Answer the question.' if selection.mode == 'Truth' else 'Teacher’s turn! Solve the problem.')
+            if selection.is_ghost else 'Respond verbally.'
             if selection.mode == 'Truth'
             else 'Solve on your whiteboard. Raise it when ready.'
         )
