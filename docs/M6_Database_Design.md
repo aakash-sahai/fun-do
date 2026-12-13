@@ -137,3 +137,6 @@ A consolidated real SQLite lifecycle test covers Truth +63 with changed attendan
 
 ### M6.6.1 — Schema v3 foundation
 Explicit offline `python -m database.initialize_v3 --migrate` creates a `.v2.bak` backup and upgrades a temporary copy before atomic replacement. Fresh v3 uses v2 DDL plus `schema_v3_extension.sql`. New sessions receive a runtime row via an INSERT trigger. Migrated sessions intentionally have no runtime row (historical configuration and acknowledgement are unknown); legacy active sessions remain abandonment-only. ORM and diagnostics retain v2 compatibility for regression and historical inspection. Application startup requires v3. Runtime updates and recovery are subsequent increments.
+
+### M6.6.2 — Runtime updates
+Active-session configuration writes update runtime and global settings in one transaction; original session configuration is unchanged. Advance acknowledges the latest terminal round before clearing controller selection. Schema v2 regression compatibility is retained (global settings only, no acknowledgement). Diagnostics display runtime configuration and check acknowledgement bounds and open rounds. Missing runtime rows remain permitted for migrated legacy sessions.

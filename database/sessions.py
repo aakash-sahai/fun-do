@@ -83,6 +83,35 @@ class SessionStore:
             tx.update(m.GameSession,session_id,status='ABANDONED',
                       ended_at=datetime.now(timezone.utc).isoformat())
 
+    def save_configuration(self,session_id,**changes):
+        if not changes or not changes.keys() <= {'truth_sectors','truth_seconds','dare_seconds','override_dare'}:
+            raise ValueError('Invalid session configuration')
+        with self.database.transaction() as tx:
+            m=tx.models
+            session=tx.require(m.GameSession,session_id)
+            if session.status!='ACTIVE':
+                raise RuntimeError('Session is not active')
+            if hasattr(m,'SessionRuntime'):
+                tx.update(m.SessionRuntime,session_id,**changes,
+                          updated_at=datetime.now(timezone.utc).isoformat())
+            tx.update(m.AppSettings,1,**changes)
+
+    def acknowledge_round(self,session_id,round_id,number):
+        with self.database.transaction() as tx:
+            m=tx.models
+            if not hasattr(m,'SessionRuntime'):
+                return
+            session=tx.require(m.GameSession,session_id)
+            row=tx.require(m.GameRound,round_id)
+            runtime=tx.require(m.SessionRuntime,session_id)
+            if (session.status!='ACTIVE' or row.session_id!=session_id
+                    or row.round_number!=number or session.next_round_number!=number+1
+                    or row.phase not in ('SCORED','SKIPPED','GHOST_COMPLETE','VOID')
+                    or runtime.last_acknowledged_round!=number-1):
+                raise RuntimeError('Invalid round acknowledgement')
+            tx.update(m.SessionRuntime,session_id,last_acknowledged_round=number,
+                      updated_at=datetime.now(timezone.utc).isoformat())
+
     def set_present(self,session_id,student_ids):
         ids=tuple(student_ids)
         if any(type(key) is not int for key in ids) or len(set(ids))!=len(ids):

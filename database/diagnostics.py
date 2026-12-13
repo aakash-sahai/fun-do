@@ -66,6 +66,13 @@ def report(path, *, section='all', session_id=None):
             checks = [('SQLite integrity', [r for r in conn.execute('PRAGMA integrity_check') if r != ('ok',)]),
                       ('Foreign key integrity', list(conn.execute('PRAGMA foreign_key_check')))]
             checks.extend((name,list(conn.execute(sql))) for name,sql in CHECKS.items())
+            if conn.execute('PRAGMA user_version').fetchone()[0] == 3:
+                checks.append(('Runtime acknowledgement',list(conn.execute("""SELECT t.session_id
+                    FROM session_runtime t JOIN game_sessions s USING(session_id)
+                    WHERE t.last_acknowledged_round NOT IN (s.next_round_number-1,s.next_round_number-2)
+                    OR EXISTS(SELECT 1 FROM game_rounds r WHERE r.session_id=t.session_id
+                      AND r.round_number<=t.last_acknowledged_round
+                      AND r.phase IN ('SPINNING','RESPONDING','VOTING'))"""))))
             for name, failures in checks:
                 lines.append(f"{'FAIL' if failures else 'PASS'}  {name}" +
                              (f' ({len(failures)} violations): {failures[:10]!r}' if failures else ''))
@@ -91,6 +98,10 @@ def report(path, *, section='all', session_id=None):
                 ON p.session_id=r.session_id AND p.student_id=r.student_id
                 LEFT JOIN round_votes v USING(round_id) WHERE r.session_id=?
                 ORDER BY r.round_number DESC LIMIT 20""",(session_id,))])
+        if section in ('all','timer') and conn.execute('PRAGMA user_version').fetchone()[0]==3:
+            lines.extend(['\\nSESSION RUNTIME',table(conn,"""SELECT truth_sectors,truth_seconds,
+                dare_seconds,override_dare,last_acknowledged_round,updated_at
+                FROM session_runtime WHERE session_id=?""",(session_id,))])
         if section in ('all','timer'):
             lines.extend(['\nLATEST ROUND TIMER AND PERSISTED DRAFTS',table(conn,"""SELECT round_number AS round,phase,
                 timer_total_seconds AS total,timer_deadline_utc AS deadline_utc,

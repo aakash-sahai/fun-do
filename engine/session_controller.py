@@ -72,7 +72,9 @@ class SessionController:
         self._require(Phase.NO_SESSION, Phase.READY)
         mode_labels(n)
         if n != self.state.truth_sectors:
-            if self.settings_store is not None:
+            if self.session_store is not None and self.session_id is not None:
+                self.session_store.save_configuration(self.session_id,truth_sectors=n)
+            elif self.settings_store is not None:
                 self.settings_store.save(truth_sectors=n)
             self._publish(truth_sectors=n)
 
@@ -92,7 +94,9 @@ class SessionController:
         if truth is None or dare is None or type(override) is not bool:
             raise ValueError("Both durations and a boolean override are required")
         if (truth, dare, override) != (self.state.truth_duration, self.state.dare_duration, self.state.override_dare_duration):
-            if self.settings_store is not None:
+            if self.session_store is not None and self.session_id is not None:
+                self.session_store.save_configuration(self.session_id,truth_seconds=truth,dare_seconds=dare,override_dare=int(override))
+            elif self.settings_store is not None:
                 self.settings_store.save(truth_seconds=truth, dare_seconds=dare, override_dare=int(override))
             self._publish(truth_duration=truth, dare_duration=dare, override_dare_duration=override)
 
@@ -263,6 +267,8 @@ class SessionController:
 
     def advance(self):
         self._require(Phase.ROUND_COMPLETE)
+        if self.session_store is not None:
+            self.session_store.acknowledge_round(self.session_id,self.round_id,self.state.round_number)
         self.round_id=None
         self._publish(phase=Phase.READY, round_number=self.state.round_number+1, selection=None, student_revealed=False, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 

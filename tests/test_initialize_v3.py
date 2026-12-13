@@ -79,3 +79,76 @@ def test_failed_upgrade_preserves_original(tmp_path,monkeypatch):
     assert path.read_bytes()==original
     assert path.with_name(path.name+'.v2.bak').exists()
     assert not list(tmp_path.glob('*.tmp'))
+
+def test_runtime_configuration(tmp_path):
+    engine,db,c=start(initialize_v3(tmp_path/'game.db'))
+    try:
+        c.configure(8)
+        c.configure_timers(2,4,True)
+        with db.transaction() as tx:
+            m=tx.models
+            row=tx.require(m.SessionRuntime,c.session_id)
+            settings=tx.require(m.AppSettings,1)
+            original=tx.require(m.GameSession,c.session_id)
+            for r in (row,settings):
+                assert (r.truth_sectors,r.truth_seconds,r.dare_seconds,r.override_dare)==(8,120,240,1)
+            assert (original.truth_sectors,original.truth_seconds,original.dare_seconds,original.override_dare)==(4,60,180,0)
+    finally:
+        engine.dispose()
+
+def test_runtime_configuration_rollback(tmp_path):
+    from database.repository import ConstraintViolation
+    engine,db,c=start(initialize_v3(tmp_path/'game.db'))
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TRIGGER fail_settings BEFORE UPDATE ON app_settings BEGIN SELECT RAISE(ABORT,'failure'); END")
+        old=c.state
+        with pytest.raises(ConstraintViolation):
+            c.configure(8)
+        assert c.state is old
+        with db.transaction() as tx:
+            assert tx.require(tx.models.SessionRuntime,c.session_id).truth_sectors==4
+            assert tx.require(tx.models.AppSettings,1).truth_sectors==4
+    finally:
+        engine.dispose()
+
+def test_acknowledgement_and_rollback(tmp_path):
+    from database.repository import ConstraintViolation
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.spin()
+        c.abort()
+        old=c.state
+        key=c.round_id
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TRIGGER fail_ack BEFORE UPDATE ON session_runtime BEGIN SELECT RAISE(ABORT,'failure'); END")
+        with pytest.raises(ConstraintViolation):
+            c.advance()
+        assert c.state is old and c.round_id==key
+        with db.transaction() as tx:
+            assert tx.require(tx.models.SessionRuntime,c.session_id).last_acknowledged_round==0
+        with engine.begin() as conn:
+            conn.exec_driver_sql('DROP TRIGGER fail_ack')
+        c.advance()
+        assert c.state.round_number==2 and c.round_id is None
+        with db.transaction() as tx:
+            assert tx.require(tx.models.SessionRuntime,c.session_id).last_acknowledged_round==1
+        with pytest.raises(RuntimeError):
+            c.session_store.acknowledge_round(c.session_id,key,1)
+        assert report(path)[1]
+    finally:
+        engine.dispose()
+
+def test_runtime_diagnostics(tmp_path):
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        output,ok=report(path)
+        assert ok and 'SESSION RUNTIME' in output and 'last_acknowledged_round' in output
+        with engine.begin() as conn:
+            conn.exec_driver_sql('UPDATE session_runtime SET last_acknowledged_round=99')
+        output,ok=report(path)
+        assert not ok and 'FAIL  Runtime acknowledgement' in output
+    finally:
+        engine.dispose()
