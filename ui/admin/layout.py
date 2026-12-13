@@ -4,6 +4,7 @@ from ui.session_binding import bind
 from ui.game.countdown import build_countdown
 from ui.game.leaderboard import build_leaderboard
 from ui.game.question_display import build_question_display
+from ui.admin.answer_key import build_answer_key
 from ui.game.voting import build_vote_display
 from ui.components.header import build_header, update_header
 
@@ -19,6 +20,8 @@ def build_admin(controller):
     error = pn.pane.Str('')
     board = pn.Column(width=250, min_width=250, sizing_mode="stretch_height")
     question = pn.Column()
+    displayed_selection = None
+    loaded = getattr(controller, "loaded_dare_bank", None)
     attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students), value=[])
     attendance_status = pn.pane.Str("")
     updating = False
@@ -79,7 +82,7 @@ def build_admin(controller):
             command(lambda:controller.configure(event.new))
     odds.param.watch(change,'value')
     def render(state):
-        nonlocal updating, vote_selection
+        nonlocal updating, vote_selection, displayed_selection
         updating = True
         try:
             p = state.phase
@@ -114,7 +117,15 @@ def build_admin(controller):
             extend.disabled = finish.disabled = not active
             advance.disabled = p != Phase.ROUND_COMPLETE
             board.objects = build_leaderboard(state)
-            question.objects = [build_question_display(state.selection)] if state.selection and p != Phase.SPINNING else []
+            selection = state.selection if p != Phase.SPINNING else None
+            if selection is not displayed_selection:
+                displayed_selection = selection
+                question.clear()
+                if selection is not None:
+                    question.append(build_question_display(selection, loaded))
+                    key = build_answer_key(selection, loaded)
+                    if key is not None:
+                        question.append(key)
         finally:
             updating = False
     bind(controller,pn.state.curdoc,render)
