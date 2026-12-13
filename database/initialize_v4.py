@@ -9,6 +9,7 @@ from database.connection import connect
 from database.initialize_v2 import MigrationRequired, validate, SCHEMA_V2
 
 from database.initialize_v3 import upgrade as upgrade_v3
+from database.diagnostics import V4_CHECKS
 
 EXTENSION = Path(__file__).with_name('schema_v4_extension.sql')
 
@@ -16,16 +17,9 @@ def validate_v4(conn):
     validate(conn,4)
     for table in ('session_runtime','bank_catalog','session_preferences','bank_item_order','bank_drafts','draft_questions','draft_assets'):
         conn.execute('SELECT * FROM '+table+' LIMIT 0')
-    checks = (
-        ('Missing bank catalog', 'SELECT 1 FROM question_banks b LEFT JOIN bank_catalog c ON c.external_bank_id=b.external_bank_id AND c.mode=b.mode WHERE c.external_bank_id IS NULL'),
-        ('Missing bank order', 'SELECT 1 FROM question_bank_items i LEFT JOIN bank_item_order o ON o.bank_id=i.bank_id AND o.question_id=i.question_id WHERE o.position IS NULL'),
-        ('Noncontiguous bank order', 'SELECT bank_id FROM bank_item_order GROUP BY bank_id HAVING min(position)<>1 OR max(position)<>count(*)'),
-    )
-    for message,sql in checks:
+    for message,sql in V4_CHECKS.items():
         if conn.execute(sql).fetchone():
             raise RuntimeError(message)
-    if conn.execute('SELECT count(*) FROM session_preferences WHERE settings_id=1').fetchone()[0]!=1:
-        raise RuntimeError('Missing session preferences')
 
 def upgrade(conn):
     conn.executescript('BEGIN IMMEDIATE;\n'+EXTENSION.read_text(encoding='utf-8')+

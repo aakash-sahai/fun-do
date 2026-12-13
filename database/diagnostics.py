@@ -38,6 +38,23 @@ CHECKS = {
 }
 
 
+V4_CHECKS = {
+    'Missing bank catalog': """SELECT b.bank_id FROM question_banks b
+        LEFT JOIN bank_catalog c ON c.external_bank_id=b.external_bank_id AND c.mode=b.mode
+        WHERE c.external_bank_id IS NULL""",
+    'Missing bank order': """SELECT i.bank_id,i.question_id FROM question_bank_items i
+        LEFT JOIN bank_item_order o ON o.bank_id=i.bank_id AND o.question_id=i.question_id
+        WHERE o.position IS NULL""",
+    'Noncontiguous bank order': """SELECT bank_id FROM bank_item_order GROUP BY bank_id
+        HAVING min(position)<>1 OR max(position)<>count(*)""",
+    'Missing session preferences': """SELECT 1 WHERE NOT EXISTS
+        (SELECT 1 FROM session_preferences WHERE settings_id=1)""",
+    'Draft base identity': """SELECT d.draft_id FROM bank_drafts d
+        JOIN question_banks b ON b.bank_id=d.base_bank_id
+        WHERE d.external_bank_id<>b.external_bank_id OR d.mode<>b.mode""",
+}
+
+
 def table(conn, sql, params=()):
     cursor = conn.execute(sql, params)
     headers = [d[0] for d in cursor.description]
@@ -56,8 +73,9 @@ def report(path, *, section='all', session_id=None):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True, timeout=2)) as conn:
         conn.execute('PRAGMA query_only=ON')
         conn.execute('BEGIN')
-        if conn.execute('PRAGMA user_version').fetchone()[0] not in (2,3):
-            raise ValueError('Diagnostics require schema version 2 or 3')
+        version = conn.execute('PRAGMA user_version').fetchone()[0]
+        if version not in (2,3,4):
+            raise ValueError('Diagnostics require schema version 2, 3 or 4')
         lines = ['Math Truth or Dare | Database diagnostics', str(path),
                  datetime.now(timezone.utc).isoformat(timespec='seconds')]
         ok = True
@@ -66,13 +84,15 @@ def report(path, *, section='all', session_id=None):
             checks = [('SQLite integrity', [r for r in conn.execute('PRAGMA integrity_check') if r != ('ok',)]),
                       ('Foreign key integrity', list(conn.execute('PRAGMA foreign_key_check')))]
             checks.extend((name,list(conn.execute(sql))) for name,sql in CHECKS.items())
-            if conn.execute('PRAGMA user_version').fetchone()[0] == 3:
+            if version >= 3:
                 checks.append(('Runtime acknowledgement',list(conn.execute("""SELECT t.session_id
                     FROM session_runtime t JOIN game_sessions s USING(session_id)
                     WHERE t.last_acknowledged_round NOT IN (s.next_round_number-1,s.next_round_number-2)
                     OR EXISTS(SELECT 1 FROM game_rounds r WHERE r.session_id=t.session_id
                       AND r.round_number<=t.last_acknowledged_round
                       AND r.phase IN ('SPINNING','RESPONDING','VOTING'))"""))))
+            if version == 4:
+                checks.extend((name,list(conn.execute(sql))) for name,sql in V4_CHECKS.items())
             for name, failures in checks:
                 lines.append(f"{'FAIL' if failures else 'PASS'}  {name}" +
                              (f' ({len(failures)} violations): {failures[:10]!r}' if failures else ''))
@@ -98,8 +118,8 @@ def report(path, *, section='all', session_id=None):
                 ON p.session_id=r.session_id AND p.student_id=r.student_id
                 LEFT JOIN round_votes v USING(round_id) WHERE r.session_id=?
                 ORDER BY r.round_number DESC LIMIT 20""",(session_id,))])
-        if section in ('all','timer') and conn.execute('PRAGMA user_version').fetchone()[0]==3:
-            lines.extend(['\\nSESSION RUNTIME',table(conn,"""SELECT truth_sectors,truth_seconds,
+        if section in ('all','timer') and version>=3:
+            lines.extend(['\nSESSION RUNTIME',table(conn,"""SELECT truth_sectors,truth_seconds,
                 dare_seconds,override_dare,last_acknowledged_round,updated_at
                 FROM session_runtime WHERE session_id=?""",(session_id,))])
         if section in ('all','timer'):

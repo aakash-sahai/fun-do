@@ -10,7 +10,7 @@ import json
 import math
 import sqlite3
 from config import DB_PATH
-from database.diagnostics import CHECKS
+from database.diagnostics import CHECKS, V4_CHECKS
 from engine.randomizer import mode_labels
 from engine.scoring import normalized_score
 
@@ -45,7 +45,7 @@ def read_snapshot(path=DB_PATH):
         conn.execute('PRAGMA query_only=ON')
         conn.execute('BEGIN')
         version=conn.execute('PRAGMA user_version').fetchone()[0]
-        require(version in (2,3),'Unsupported schema')
+        require(version in (2,3,4),'Unsupported schema')
         def rows(sql,*args):
             return tuple(MappingProxyType(dict(r)) for r in conn.execute(sql,args))
         active=rows("SELECT * FROM game_sessions WHERE status='ACTIVE'")
@@ -54,13 +54,16 @@ def read_snapshot(path=DB_PATH):
             return None
         session=active[0]
         sid=session['session_id']
-        runtime=rows('SELECT * FROM session_runtime WHERE session_id=?',sid) if version==3 else ()
+        runtime=rows('SELECT * FROM session_runtime WHERE session_id=?',sid) if version>=3 else ()
         if not runtime:
             return RecoverySnapshot(session,None,(),(),(),(),(),'LEGACY')
         runtime=runtime[0]
         require(not conn.execute('PRAGMA foreign_key_check').fetchone(),'Foreign key violation')
         for name,sql in CHECKS.items():
             require(not conn.execute(sql).fetchone(),name)
+        if version==4:
+            for name,sql in V4_CHECKS.items():
+                require(not conn.execute(sql).fetchone(),name)
         participants=rows('SELECT * FROM session_participants WHERE session_id=? ORDER BY student_id',sid)
         names={p['student_id']:p['display_name_snapshot'] for p in participants}
         require(len(names)>=2 and len(set(names.values()))==len(names),'Invalid participant roster')
