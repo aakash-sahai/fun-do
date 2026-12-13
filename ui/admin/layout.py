@@ -16,7 +16,11 @@ def build_admin(controller):
     setup = None
     if controller.session_store is not None and hasattr(controller.session_store.database.models,'SessionPreferences'):
         from ui.admin.session_setup import build_session_setup
-        setup, proposed, render_setup = build_session_setup(controller.session_store.database)
+        setup, proposed, render_setup, refresh_setup = build_session_setup(controller.session_store.database, with_refresh=True)
+    management = None
+    if setup is not None:
+        from ui.admin.classrooms import build_classrooms
+        management, render_management = build_classrooms(controller.session_store.database, on_change=refresh_setup)
     setup_locked = None
     odds = pn.widgets.IntSlider(name='Truth sectors (out of 8)',start=0,end=8,value=controller.state.truth_sectors)
     probability = pn.pane.Str('')
@@ -148,6 +152,7 @@ def build_admin(controller):
             recovery.visible = pending is not None
             if setup is not None:
                 locked = p != Phase.NO_SESSION or pending is not None
+                render_management(locked)
                 if locked != setup_locked:
                     render_setup(locked)
                     setup_locked = locked
@@ -248,4 +253,4 @@ def build_admin(controller):
     bind(controller,pn.state.curdoc,render)
     controls = pn.Column(odds,probability,repeat,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
     body = pn.Row(controls, board, sizing_mode="stretch_width")
-    return pn.Column(header, error, recovery, *([setup] if setup is not None else []), body, sizing_mode="stretch_width")
+    return pn.Column(header, error, recovery, *([setup] if setup is not None else []), *([pn.Accordion(('Classrooms',management),active=[])] if management is not None else []), body, sizing_mode="stretch_width")

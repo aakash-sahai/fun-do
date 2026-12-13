@@ -118,8 +118,6 @@ class RosterStore:
         with management_transaction(self.database) as tx:
             model=tx.models.ClassRoom
             row=tx.require(model,class_id)
-            if not active:
-                _protect_demo(row)
             if active:
                 names=[e.student.display_name for e in tx.list(tx.models.ClassEnrollment,
                     filters={'class_id':class_id,'active':1})]

@@ -5,7 +5,7 @@ from database.roster import RosterStore
 from database.question_banks import QuestionBankStore
 from database.session_preferences import SessionPreferencesStore
 
-def build_session_setup(database):
+def build_session_setup(database, *, with_refresh=False):
     store=SessionPreferencesStore(database)
     roster=RosterStore(database)
     banks=QuestionBankStore(database)
@@ -14,8 +14,9 @@ def build_session_setup(database):
     dare=pn.widgets.Select(name='Dare bank',options={'Select Dare bank':None})
     refresh=pn.widgets.Button(name='Refresh selections')
     notice=pn.pane.Str('')
-    def reload():
-        p=store.load()
+    def reload(preserve=False):
+        previous = proposed() if preserve else store.load()
+        p=previous
         classes={'Select classroom':None}
         classes.update({f'{c.class_name} | Period {c.period} | {c.academic_year} [#{c.class_id}]':c.class_id
                         for c in roster.list_classes()})
@@ -41,4 +42,5 @@ def build_session_setup(database):
     refresh.on_click(lambda event:reload())
     view=pn.Column(pn.pane.Markdown('## Session setup'),classroom,truth,dare,refresh,notice,
                    sizing_mode='stretch_width')
-    return view,proposed,render
+    result = (view,proposed,render)
+    return (*result,lambda:reload(preserve=True)) if with_refresh else result
