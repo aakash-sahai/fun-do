@@ -36,17 +36,16 @@ def test_mcq_options(store):
         assert [o.option_label for o in options]==list('ABCD')
         assert [o.is_correct for o in options]==[0,0,1,0]
 
-def test_changed_content_creates_version(store,monkeypatch):
+def test_changed_unused_content_replaces_version(store,monkeypatch):
     import database.question_banks as module
     truth,dare=store.seed_builtin()
     changed=(replace(TRUTH[0],prompt='Changed prompt'),)+TRUTH[1:]
     monkeypatch.setattr(module,'TRUTH',changed)
     new_truth,new_dare=store.seed_builtin()
-    assert new_truth!=truth and new_dare==dare
-    assert store.questions(truth)==TRUTH
+    assert new_truth==truth and new_dare==dare
     assert store.questions(new_truth)==changed
     with store.database.transaction() as tx:
-        assert tx.require(tx.models.QuestionBank,new_truth).bank_version==2
+        assert tx.require(tx.models.QuestionBank,new_truth).bank_version==1
 
 def test_atomic_seed_failure(store,monkeypatch):
     import database.question_banks as module

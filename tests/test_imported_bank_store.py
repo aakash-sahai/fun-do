@@ -33,7 +33,7 @@ def test_import_idempotent(store):
     key=store.import_package(SAMPLE)
     assert store.import_package(SAMPLE)==key
 
-def test_asset_versioning(store):
+def test_unused_asset_replacement(store):
     key=store.import_package(SAMPLE)
     original=store.loaded_bank(key)
     path=next(q.prompt_image for q in original.bank.questions if q.prompt_image)
@@ -44,8 +44,7 @@ def test_asset_versioning(store):
             dest.writestr(name,data+b'changed' if name==path else data)
     buffer.seek(0)
     new=store.import_package(buffer)
-    assert new!=key
-    assert store.loaded_bank(key).assets[path]==original.assets[path]
+    assert new==key
     assert store.loaded_bank(new).assets[path]==original.assets[path]+b'changed'
 
 def test_invalid_package_no_writes(store):

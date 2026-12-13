@@ -34,15 +34,20 @@ class QuestionBankStore:
         digest=hashlib.sha256(payload.encode('utf-8')).hexdigest()
         versions=tx.list(m.QuestionBank,filters={'external_bank_id':external_id,'mode':mode},
                          order_by=(m.QuestionBank.bank_version.desc(),))
-        for bank in versions:
-            if bank.source_hash==digest:
-                return bank.bank_id
-        bank=tx.add(m.QuestionBank,external_bank_id=external_id,name=name,mode=mode,
-                    subject=subject,source_hash=digest,
-                    description=imported.bank.description if imported else None,
-                    default_time_seconds=duration_seconds(imported.bank.default_time_minutes) if imported else None,
-                    bank_version=versions[0].bank_version+1 if versions else 1)
-        bank_id=bank.bank_id
+        current=versions[0] if versions else None
+        if current is not None and current.source_hash==digest:
+            return current.bank_id
+        metadata=dict(name=name,subject=subject,source_hash=digest,
+                      description=imported.bank.description if imported else None,
+                      default_time_seconds=duration_seconds(imported.bank.default_time_minutes) if imported else None)
+        if current is not None and not self._used(tx,current.bank_id):
+            bank_id=current.bank_id
+            self._clear(tx,bank_id)
+            tx.update(m.QuestionBank,bank_id,**metadata)
+        else:
+            bank=tx.add(m.QuestionBank,external_bank_id=external_id,mode=mode,
+                        bank_version=current.bank_version+1 if current else 1,**metadata)
+            bank_id=bank.bank_id
         for q in questions:
             if q.mode.upper()!=mode:
                 raise ValueError('Question mode mismatch')
@@ -67,6 +72,36 @@ class QuestionBankStore:
                            content=imported.assets[path],asset_role=role,position=position,
                            audience='PUBLIC' if role=='PROMPT_IMAGE' else 'ADMIN')
         return bank_id
+
+    @staticmethod
+    def _used(tx,bank_id):
+        m=tx.models
+        return bool(tx.list(m.GameSession,filters={'truth_bank_id':bank_id})
+                    or tx.list(m.GameSession,filters={'dare_bank_id':bank_id}))
+
+    @staticmethod
+    def _clear(tx,bank_id):
+        m=tx.models
+        ids=[item.question_id for item in tx.list(m.QuestionBankItem,filters={'bank_id':bank_id})]
+        for qid in ids:
+            tx.delete(m.QuestionBankItem,(bank_id,qid))
+            if tx.list(m.QuestionBankItem,filters={'question_id':qid}):
+                continue
+            for asset in tx.list(m.QuestionAsset,filters={'question_id':qid}):
+                tx.delete(m.QuestionAsset,asset.asset_id)
+            for option in tx.list(m.QuestionOption,filters={'question_id':qid}):
+                tx.delete(m.QuestionOption,(qid,option.option_label))
+            tx.delete(m.Question,qid)
+
+    def current_id(self,external_id,mode):
+        """Resolve the latest version, without mutating historical records."""
+        with self.database.transaction() as tx:
+            m=tx.models
+            versions=tx.list(m.QuestionBank,filters={'external_bank_id':external_id,'mode':mode.upper()},
+                             order_by=(m.QuestionBank.bank_version.desc(),))
+            if not versions or not versions[0].active:
+                return None
+            return versions[0].bank_id
 
     @staticmethod
     def _asset_roles(q,assets):
