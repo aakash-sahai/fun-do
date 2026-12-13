@@ -107,3 +107,35 @@ class QuestionBank:
         if len({q.code for q in self.questions}) != len(self.questions):
             raise ValueError('Duplicate question ID')
         duration_seconds(self.default_time_minutes)
+
+@dataclass(frozen=True)
+class TruthQuestion(Question):
+    topic: str = ''
+    prompt_image: str | None = None
+
+    def __post_init__(self):
+        required(self.code,'code')
+        required(self.prompt,'prompt')
+        if self.mode!='Truth' or self.options or not isinstance(self.topic,str):
+            raise ValueError('Expected verbal Truth question')
+        asset_path(self.prompt_image,'images',{'.png','.jpg','.jpeg','.webp'})
+
+@dataclass(frozen=True)
+class TruthBank:
+    bank_id: str
+    bank_name: str
+    questions: tuple[TruthQuestion,...]
+    description: str = ''
+    format_version: str = '1.0'
+    subject: str = 'School life'
+    default_time_minutes: None = None
+
+    def __post_init__(self):
+        for name in ('bank_id','bank_name','subject'):
+            required(getattr(self,name),name)
+        if self.format_version!='1.0' or not isinstance(self.description,str) or self.default_time_minutes is not None:
+            raise ValueError('Invalid Truth bank metadata')
+        if not isinstance(self.questions,tuple) or not self.questions or not all(isinstance(q,TruthQuestion) for q in self.questions):
+            raise ValueError('Expected nonempty Truth questions')
+        if len({q.code for q in self.questions})!=len(self.questions):
+            raise ValueError('Duplicate question ID')

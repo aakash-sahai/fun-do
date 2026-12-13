@@ -7,7 +7,8 @@ import re
 import posixpath
 from types import MappingProxyType
 from engine.question_bank_loader import load_bank, LoadedBank, _validate_assets
-from engine.question_bank import QuestionBank
+from engine.question_bank import QuestionBank, TruthBank, TruthQuestion
+from engine.truth_bank_loader import load_truth_bank
 from engine.question_bank import Question, DareQuestion, duration_seconds
 from engine.demo_data import TRUTH, DEMO_DARE_BANK
 
@@ -58,6 +59,8 @@ class QuestionBankStore:
                 values.update(question_type=q.question_type,topic=q.topic,
                               correct_answer=q.correct_answer,worked_solution=q.worked_solution,
                               time_seconds=duration_seconds(q.time_minutes))
+            if isinstance(q,TruthQuestion):
+                values['topic']=q.topic
             row=tx.add(m.Question,**values)
             question_id=row.question_id
             for index,option in enumerate(q.options,1):
@@ -105,6 +108,8 @@ class QuestionBankStore:
 
     @staticmethod
     def _asset_roles(q,assets):
+        if isinstance(q,TruthQuestion):
+            return ((q.prompt_image,'PROMPT_IMAGE'),) if q.prompt_image else ()
         roles=[]
         for path,role in ((q.prompt_image,'PROMPT_IMAGE'),(q.solution_image,'SOLUTION_IMAGE'),
                           (q.exemplar_file,'EXEMPLAR')):
@@ -117,7 +122,12 @@ class QuestionBankStore:
         return tuple(dict.fromkeys(roles))
 
     def import_package(self,source):
-        loaded=load_bank(source)
+        return self._import_loaded(load_bank(source),'DARE')
+
+    def import_truth(self,source):
+        return self._import_loaded(load_truth_bank(source),'TRUTH')
+
+    def _import_loaded(self,loaded,mode):
         bank=loaded.bank
         if bank.bank_id.startswith('__builtin_'):
             raise ValueError('Reserved built-in bank identifier')
@@ -125,7 +135,7 @@ class QuestionBankStore:
         paths={p for q in bank.questions for p,_ in self._asset_roles(q,loaded.assets)}
         loaded=LoadedBank(bank,MappingProxyType({p:loaded.assets[p] for p in paths}))
         with self.database.transaction() as tx:
-            return self._seed(tx,bank.bank_id,bank.bank_name,'DARE',bank.subject,
+            return self._seed(tx,bank.bank_id,bank.bank_name,mode,bank.subject,
                               bank.questions,imported=loaded)
 
     def _read(self,tx,bank):
@@ -153,7 +163,10 @@ class QuestionBankStore:
             options=tuple(o.option_text for o in tx.list(m.QuestionOption,
                           filters={'question_id':q.question_id},order_by=(m.QuestionOption.position,)))
             if bank.mode=='TRUTH':
-                result.append(Question(q.code,'Truth',q.prompt,options))
+                if bank.external_bank_id=='__builtin_truth__':
+                    result.append(Question(q.code,'Truth',q.prompt,options))
+                else:
+                    result.append(TruthQuestion(q.code,'Truth',q.prompt,options,topic=q.topic or '',prompt_image=roles.get('PROMPT_IMAGE')))
             else:
                 question=DareQuestion(q.code,'Dare',q.prompt,options,
                     question_type=q.question_type,topic=q.topic or '',
@@ -172,9 +185,11 @@ class QuestionBankStore:
     def loaded_bank(self,bank_id):
         with self.database.transaction() as tx:
             bank=tx.require(tx.models.QuestionBank,bank_id)
-            if bank.mode!='DARE':
-                raise ValueError('Expected Dare bank')
             questions,assets=self._read(tx,bank)
+            if bank.mode=='TRUTH':
+                questions=tuple(q if isinstance(q,TruthQuestion) else TruthQuestion(q.code,q.mode,q.prompt,q.options) for q in questions)
+                return LoadedBank(TruthBank(bank.external_bank_id,bank.name,questions,
+                    description=bank.description or '',format_version=bank.format_version,subject=bank.subject),MappingProxyType(assets))
             domain=QuestionBank(bank.external_bank_id,bank.name,bank.subject,questions,
                 description=bank.description or '',format_version=bank.format_version,
                 default_time_minutes=Decimal(bank.default_time_seconds)/60 if bank.default_time_seconds is not None else None)

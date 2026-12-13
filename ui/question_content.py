@@ -10,7 +10,7 @@ def public_content(selection, loaded=None):
     return (f'{selection.student} — {selection.mode.upper()} — {q.code}' +
             (f' — {q.question_type}' if isinstance(q, DareQuestion) else ''),
             q.prompt, q.options,
-            loaded.assets.get(q.prompt_image) if loaded and isinstance(q, DareQuestion) else None)
+            loaded.assets.get(getattr(q,'prompt_image',None)) if loaded else None)
 
 
 def exemplar_parts(q, loaded=None):
