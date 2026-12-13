@@ -1,5 +1,5 @@
 """Versioned persistence of asset-free built-in question banks."""
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from database.management import management_transaction, require_management_unlocked
 from decimal import Decimal
 import hashlib
@@ -13,9 +13,89 @@ from engine.truth_bank_loader import load_truth_bank
 from engine.question_bank import Question, DareQuestion, duration_seconds
 from engine.demo_data import TRUTH, DEMO_DARE_BANK
 
+@dataclass(frozen=True)
+class BankVersionRecord:
+    bank_id: int
+    external_bank_id: str
+    mode: str
+    bank_version: int
+    name: str
+    subject: str
+    description: str | None
+    format_version: str
+    source_hash: str | None
+    imported_at: str
+    default_time_seconds: int | None
+    question_count: int
+    session_count: int
+
+@dataclass(frozen=True)
+class BankCatalogRecord:
+    external_bank_id: str
+    mode: str
+    active: bool
+    builtin: bool
+    latest: BankVersionRecord
+    version_count: int
+
+def _catalog_mode(mode):
+    if not isinstance(mode,str) or mode.upper() not in ('TRUTH','DARE'):
+        raise ValueError('Mode must be TRUTH or DARE')
+    return mode.upper()
+
 class QuestionBankStore:
     def __init__(self, database):
         self.database=database
+
+    @staticmethod
+    def _require_catalog(tx):
+        if not hasattr(tx.models,'BankCatalog'):
+            raise ValueError('Catalog inspection requires schema v4')
+
+    @staticmethod
+    def _version_record(tx,bank):
+        m=tx.models
+        count=len(tx.list(m.QuestionBankItem,filters={'bank_id':bank.bank_id}))
+        references=len(tx.list(m.GameSession,filters={
+            'truth_bank_id' if bank.mode=='TRUTH' else 'dare_bank_id':bank.bank_id}))
+        return BankVersionRecord(bank.bank_id,bank.external_bank_id,bank.mode,
+            bank.bank_version,bank.name,bank.subject,bank.description,bank.format_version,
+            bank.source_hash,bank.imported_at,bank.default_time_seconds,count,references)
+
+    def _catalog_record(self,tx,catalog):
+        versions=catalog.versions
+        if not versions:
+            raise ValueError('Catalog has no published versions')
+        return BankCatalogRecord(catalog.external_bank_id,catalog.mode,bool(catalog.active),
+            catalog.external_bank_id.startswith('__builtin_'),
+            self._version_record(tx,versions[-1]),len(versions))
+
+    def list_catalog(self, *, mode=None, include_archived=False):
+        if type(include_archived) is not bool:
+            raise ValueError('include_archived must be boolean')
+        filters={} if mode is None else {'mode':_catalog_mode(mode)}
+        if not include_archived:
+            filters['active']=1
+        with self.database.transaction() as tx:
+            self._require_catalog(tx)
+            records=[self._catalog_record(tx,c) for c in tx.list(tx.models.BankCatalog,filters=filters)]
+            return tuple(sorted(records,key=lambda c:(c.mode,c.latest.name.casefold(),c.external_bank_id)))
+
+    def get_catalog(self,external_id,mode):
+        with self.database.transaction() as tx:
+            self._require_catalog(tx)
+            return self._catalog_record(tx,tx.require(tx.models.BankCatalog,(external_id,_catalog_mode(mode))))
+
+    def list_versions(self,external_id,mode):
+        with self.database.transaction() as tx:
+            self._require_catalog(tx)
+            catalog=tx.require(tx.models.BankCatalog,(external_id,_catalog_mode(mode)))
+            return tuple(self._version_record(tx,b) for b in reversed(catalog.versions))
+
+    def get_version(self,bank_id):
+        with self.database.transaction() as tx:
+            self._require_catalog(tx)
+            return self._version_record(tx,tx.require(tx.models.QuestionBank,bank_id))
 
     def seed_builtin(self):
         """Both banks are seeded atomically; changed content gets a new version."""
