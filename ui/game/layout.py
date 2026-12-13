@@ -52,7 +52,7 @@ def build_game(controller):
             callback = doc.add_periodic_callback(lambda: draw(state),33)
         elif state.selection:
             draw(state)
-            question.objects = [build_question_display(state.selection, getattr(controller, "loaded_dare_bank", None))]
+            question.objects = [build_question_display(state.selection, getattr(controller, "loaded_truth_bank" if state.selection.mode=="Truth" else "loaded_dare_bank", None))]
             if state.phase == Phase.VOTING:
                 question.append(build_vote_display(state))
             elif state.phase == Phase.ROUND_COMPLETE:

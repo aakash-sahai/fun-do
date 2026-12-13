@@ -22,7 +22,6 @@ def build_admin(controller):
     board = pn.Column(width=250, min_width=250, sizing_mode="stretch_height")
     question = pn.Column()
     displayed_selection = None
-    loaded = getattr(controller, "loaded_dare_bank", None)
     attendance = pn.widgets.CheckBoxGroup(name="Present students", options=list(controller.randomizer.students), value=[])
     attendance_status = pn.pane.Str("")
     updating = False
@@ -135,6 +134,7 @@ def build_admin(controller):
                 displayed_selection = selection
                 question.clear()
                 if selection is not None:
+                    loaded=getattr(controller,'loaded_truth_bank' if selection.mode=='Truth' else 'loaded_dare_bank',None)
                     question.append(build_question_display(selection, loaded))
                     key = build_answer_key(selection, loaded)
                     if key is not None:
