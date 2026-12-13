@@ -398,13 +398,15 @@ class QuestionBankStore:
 
     def loaded_bank(self,bank_id):
         with self.database.transaction() as tx:
-            bank=tx.require(tx.models.QuestionBank,bank_id)
-            questions,assets=self._read(tx,bank)
-            if bank.mode=='TRUTH':
-                questions=tuple(q if isinstance(q,TruthQuestion) else TruthQuestion(q.code,q.mode,q.prompt,q.options) for q in questions)
-                return LoadedBank(TruthBank(bank.external_bank_id,bank.name,questions,
-                    description=bank.description or '',format_version=bank.format_version,subject=bank.subject),MappingProxyType(assets))
-            domain=QuestionBank(bank.external_bank_id,bank.name,bank.subject,questions,
-                description=bank.description or '',format_version=bank.format_version,
-                default_time_minutes=minutes_from_seconds(bank.default_time_seconds))
-            return LoadedBank(domain,MappingProxyType(assets))
+            return self._loaded_bank(tx,tx.require(tx.models.QuestionBank,bank_id))
+
+    def _loaded_bank(self,tx,bank):
+        questions,assets=self._read(tx,bank)
+        if bank.mode=='TRUTH':
+            questions=tuple(q if isinstance(q,TruthQuestion) else TruthQuestion(q.code,q.mode,q.prompt,q.options) for q in questions)
+            return LoadedBank(TruthBank(bank.external_bank_id,bank.name,questions,
+                description=bank.description or '',format_version=bank.format_version,subject=bank.subject),MappingProxyType(assets))
+        domain=QuestionBank(bank.external_bank_id,bank.name,bank.subject,questions,
+            description=bank.description or '',format_version=bank.format_version,
+            default_time_minutes=minutes_from_seconds(bank.default_time_seconds))
+        return LoadedBank(domain,MappingProxyType(assets))

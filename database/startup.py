@@ -59,3 +59,53 @@ def load_recovered(database, snapshot):
                           truth.bank.questions,dare.bank.questions)
     return StartupData(session['class_id'],session['truth_bank_id'],session['dare_bank_id'],
                        randomizer,truth,dare,tuple(p['student_id'] for p in participants))
+
+
+class InvalidSessionSelection(ValueError):
+    """Explicit session setup is incomplete or no longer eligible."""
+
+def load_selected(database, *, preferences=None):
+    """Resolve a coherent read-only snapshot of explicit or saved selections.
+
+    This does not seed demo data, save preferences, or start a session.
+    Session start must revalidate the resolved context in its write transaction.
+    """
+    from database.session_preferences import _row, _record
+    with database.transaction() as tx:
+        # SQLite legacy transaction mode does not begin on SELECT alone.
+        tx._session.connection().exec_driver_sql('BEGIN')
+        m=tx.models
+        saved=_record(_row(tx))
+        p=saved if preferences is None else preferences
+        if not p.complete:
+            raise InvalidSessionSelection('Select a classroom and both question banks')
+        if type(p.class_id) is not int or p.class_id<=0:
+            raise InvalidSessionSelection('Invalid classroom identifier')
+        classroom=tx.get(m.ClassRoom,p.class_id)
+        if classroom is None or not classroom.active:
+            raise InvalidSessionSelection('Selected classroom is missing or archived')
+        roster=tx.list(m.ClassEnrollment,filters={'class_id':p.class_id,'active':1},
+                       order_by=(m.ClassEnrollment.student_id,))
+        names=tuple(e.student.display_name for e in roster)
+        if len(names)<2:
+            raise InvalidSessionSelection('At least two enrolled students are required')
+        if len(set(names))!=len(names) or any(not n.strip() for n in names):
+            raise InvalidSessionSelection('Classroom display names must be nonempty and unique')
+        store=QuestionBankStore(database)
+        resolved=[]
+        for external_id,mode in ((p.truth_external_id,'TRUTH'),(p.dare_external_id,'DARE')):
+            if not isinstance(external_id,str) or not external_id.strip():
+                raise InvalidSessionSelection(f'Invalid {mode} bank identifier')
+            catalog=tx.get(m.BankCatalog,(external_id,mode))
+            if catalog is None or not catalog.active or not catalog.versions:
+                raise InvalidSessionSelection(f'Selected {mode} bank is missing, archived or unpublished')
+            bank=catalog.versions[-1]
+            try:
+                loaded=store._loaded_bank(tx,bank)
+            except ValueError as exc:
+                raise InvalidSessionSelection(f'Invalid {mode} bank: {exc}') from exc
+            resolved.append((bank.bank_id,loaded))
+        (truth_id,truth),(dare_id,dare)=resolved
+        return StartupData(p.class_id,truth_id,dare_id,
+            Randomizer(names,truth.bank.questions,dare.bank.questions),
+            truth,dare,tuple(e.student_id for e in roster))
