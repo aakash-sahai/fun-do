@@ -10,11 +10,13 @@ from engine.randomizer import mode_labels
 DURATIONS = (3,4,5)
 
 class SessionController:
-    def __init__(self, randomizer, schedule, clock=monotonic, *, settings_store=None):
+    def __init__(self, randomizer, schedule, clock=monotonic, *, settings_store=None, session_store=None):
         self.randomizer = randomizer
         self.schedule = schedule
         self.clock = clock
         self.settings_store = settings_store
+        self.session_store = session_store
+        self.session_id = None
         self.state = State(**(settings_store.load() if settings_store is not None else {}))
         self._listeners = set()
         self.repeat_questions = settings_store.repeat_questions() if settings_store is not None and hasattr(settings_store,'repeat_questions') else True
@@ -40,6 +42,8 @@ class SessionController:
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
+        if self.session_store is not None:
+            self.session_id = self.session_store.start(class_name.strip(),period.strip(),self.state,self.repeat_questions)
         self.randomizer.reset_questions()
         self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=1, selection=None, present=self.randomizer.students, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
@@ -207,4 +211,7 @@ class SessionController:
 
     def end(self):
         self._require(Phase.READY, Phase.ROUND_COMPLETE)
+        if self.session_store is not None:
+            self.session_store.end(self.session_id)
+            self.session_id = None
         self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, student_revealed=False, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))

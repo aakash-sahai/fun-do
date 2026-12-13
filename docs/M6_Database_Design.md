@@ -93,3 +93,6 @@ Default startup seeds and reads demo roster and built-in banks from SQLite. Sele
 
 ## M6.3.6 question repetition
 Admin checkbox Allow repeated questions uses existing repeat_questions setting (default unchanged: enabled). Editable before session start only. Disabled means independent shuffled-by-random-choice pools, consumed on reveal, reset at new session, replenished after exhaustion. Aborted unrevealed spins do not consume a question. Cycle boundary may repeat the last question. Recovery of pools deferred to persistent round history.
+
+## M6.4.1 persistent sessions
+SessionStore atomically creates session and stable participant snapshots before READY, and closes before NO_SESSION. The current startup demo class remains the roster identity; editable class/period are display snapshots only. Existing ACTIVE sessions block new sessions until recovery is implemented. Rounds, attendance changes and score updates remain in memory in this increment; cleanly stop sessions before quitting. No migration.

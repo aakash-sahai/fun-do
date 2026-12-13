@@ -13,6 +13,7 @@ class StartupData:
     randomizer: Randomizer
     truth: object
     dare: object
+    student_ids: tuple[int,...]
 
 def load_startup(database, *, truth_bank_id=None, dare_bank_id=None,
                  truth_package=None, dare_package=None):
@@ -34,4 +35,4 @@ def load_startup(database, *, truth_bank_id=None, dare_bank_id=None,
     dare=banks.loaded_bank(dare_id)
     students=roster.roster(class_id)
     randomizer=Randomizer(tuple(s.display_name for s in students),truth.bank.questions,dare.bank.questions)
-    return StartupData(class_id,truth_id,dare_id,randomizer,truth,dare)
+    return StartupData(class_id,truth_id,dare_id,randomizer,truth,dare,tuple(s.student_id for s in students))

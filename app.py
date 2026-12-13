@@ -42,7 +42,8 @@ def main():
                           truth_package=args.truth_bank,dare_package=args.dare_bank)
         pn.extension('mathjax')
         loop=IOLoop.current()
-        controller=SessionController(data.randomizer,loop.call_later,settings_store=SettingsStore(database))
+        from database.sessions import SessionStore
+        controller=SessionController(data.randomizer,loop.call_later,settings_store=SettingsStore(database),session_store=SessionStore(database,data))
         controller.loaded_truth_bank=data.truth
         controller.loaded_dare_bank=data.dare
         controller.master_data=data
