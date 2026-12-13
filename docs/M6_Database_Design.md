@@ -70,3 +70,6 @@ Integration tests use the real v2 initializer, ORM registry and repository on te
 
 ## M6.3.1 persistent settings
 Application startup initializes or validates v2 at --db (default DB_PATH). Existing v1 requires explicit offline migration; no automatic conversion. SettingsStore loads four controller settings and commits changes before publication. Repetition flags are persisted but not used by gameplay. Optional controller injection preserves in-memory unit tests. No other gameplay state is persisted yet. Use a separate --db path for acceptance testing.
+
+## M6.3.2 roster master data
+RosterStore provides explicit class/student creation, stable IDs, enrollment activation/deactivation and immutable roster projections. Duplicate display names are valid master data; the existing name-keyed controller cannot yet consume them safely. Demo seeding is explicit, atomic and idempotent, reserves Demo/Demo/empty year and __demo__:N external IDs, and never resets an existing demo roster. Application startup continues using the original in-memory roster until M6.3.5 integration; no automatic demo records are inserted into existing databases. Full roster management UI and import are M7.
