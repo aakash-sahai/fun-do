@@ -1,4 +1,4 @@
-"""Schema v2 ORM mappings. SQL DDL remains authoritative; never use create_all."""
+"""Schema v2–v4 ORM mappings. SQL DDL remains authoritative; never use create_all."""
 from enum import Enum
 from sqlalchemy import MetaData, Table, Column, Integer, Text, event
 from sqlalchemy.orm import DeclarativeBase, relationship, Session
@@ -52,15 +52,15 @@ class Audience(str, Enum):
     ADMIN = 'ADMIN'
 
 def build_models(engine):
-    """Reflect an initialized v2 database and return its declarative model registry.
+    """Reflect an initialized v2–v4 database and return its declarative model registry.
 
     Call once per engine. Relationships are navigation-only; repository commands
     write explicit foreign keys and control flush ordering around SQL triggers.
     """
     with engine.connect() as conn:
         version = conn.exec_driver_sql('PRAGMA user_version').scalar_one()
-        if version not in (2,3):
-            raise RuntimeError('ORM requires schema version 2 or 3')
+        if version not in (2,3,4):
+            raise RuntimeError('ORM requires schema version 2, 3 or 4')
     metadata = MetaData()
     metadata.reflect(bind=engine)
     Table('leaderboard', metadata,
@@ -79,8 +79,12 @@ def build_models(engine):
         'RoundAttendance':'round_attendance', 'RoundVote':'round_votes',
         'ScoreAdjustment':'score_adjustments', 'LeaderboardEntry':'leaderboard',
     }
-    if version == 3:
+    if version >= 3:
         names['SessionRuntime'] = 'session_runtime'
+    if version == 4:
+        names.update(BankCatalog='bank_catalog', SessionPreferences='session_preferences',
+                     BankItemOrder='bank_item_order', BankDraft='bank_drafts',
+                     DraftQuestion='draft_questions', DraftAsset='draft_assets')
     from types import SimpleNamespace
     classes = {name:type(name,(Base,),{'__table__':metadata.tables[table], '__module__':__name__})
                for name,table in names.items()}
@@ -108,6 +112,29 @@ def build_models(engine):
     link(m.GameRound,'attendance',m.RoundAttendance)
     link(m.GameRound,'vote',m.RoundVote,uselist=False)
     link(m.SessionParticipant,'adjustments',m.ScoreAdjustment)
+    if version == 4:
+        catalog_join = ((m.QuestionBank.external_bank_id == m.BankCatalog.external_bank_id) &
+                        (m.QuestionBank.mode == m.BankCatalog.mode))
+        link(m.QuestionBank,'catalog',m.BankCatalog,primaryjoin=catalog_join,
+             foreign_keys=[m.QuestionBank.external_bank_id,m.QuestionBank.mode],uselist=False)
+        link(m.BankCatalog,'versions',m.QuestionBank,primaryjoin=catalog_join,
+             foreign_keys=[m.QuestionBank.external_bank_id,m.QuestionBank.mode],
+             order_by=m.QuestionBank.bank_version)
+        link(m.SessionPreferences,'classroom',m.ClassRoom)
+        link(m.SessionPreferences,'truth_catalog',m.BankCatalog,
+             foreign_keys=[m.SessionPreferences.truth_external_id,m.SessionPreferences.truth_mode])
+        link(m.SessionPreferences,'dare_catalog',m.BankCatalog,
+             foreign_keys=[m.SessionPreferences.dare_external_id,m.SessionPreferences.dare_mode])
+        link(m.QuestionBankItem,'ordering',m.BankItemOrder,uselist=False)
+        link(m.BankItemOrder,'item',m.QuestionBankItem)
+        link(m.QuestionBank,'ordered_items',m.BankItemOrder,
+             primaryjoin=m.QuestionBank.bank_id==m.BankItemOrder.bank_id,
+             foreign_keys=[m.BankItemOrder.bank_id],order_by=m.BankItemOrder.position)
+        link(m.BankDraft,'base_bank',m.QuestionBank)
+        link(m.BankDraft,'questions',m.DraftQuestion,order_by=m.DraftQuestion.position)
+        link(m.BankDraft,'assets',m.DraftAsset,order_by=m.DraftAsset.relative_path)
+        link(m.DraftQuestion,'draft',m.BankDraft)
+        link(m.DraftAsset,'draft',m.BankDraft)
     @event.listens_for(m.LeaderboardEntry,'before_insert')
     @event.listens_for(m.LeaderboardEntry,'before_update')
     @event.listens_for(m.LeaderboardEntry,'before_delete')

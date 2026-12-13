@@ -1,4 +1,4 @@
-"""Transactional schema v2 repository foundation; no gameplay wiring yet."""
+"""Transactional repository for initialized schema v2–v4 databases."""
 from contextlib import contextmanager
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
