@@ -102,3 +102,6 @@ On startup the controller reads the ACTIVE session snapshot. Admin disables STAR
 
 ### M6.4.2 attendance persistence
 Controller maps the existing unique display names to startup student IDs and persists the complete attendance set in one transaction before publishing. SessionStore validates active session and participant membership. Failed checkbox changes restore committed controller state. New sessions start all present; historical attendance is retained. Round-specific snapshots and recovery follow later. No schema change.
+
+### M6.4.3 round selection
+Persist selection, question dataclass JSON, immutable bank reference, wheel indices, duration/source and selection attendance (SQL trigger) before SPINNING; increment next round number atomically. Minimal lifecycle transitions and actual vote registration are included to avoid leaving open rounds or misrepresenting scored rounds between increments. Abandonment skips open rounds atomically. Timer deadlines, extensions, draft votes and recovery remain deferred. No migration.

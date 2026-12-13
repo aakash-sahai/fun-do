@@ -171,3 +171,73 @@ def test_attendance_rejects_ended_session(setup):
     with pytest.raises(RuntimeError,match='not active'):
         c.session_store.set_present(key,())
     assert set(attendance_rows(db,key).values())=={1}
+
+def test_round_selection_and_snapshot(setup):
+    import json
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    c.configure(0)
+    c.set_present(data.randomizer.students[1:])
+    c.spin()
+    sel=c.state.selection
+    with db.transaction() as tx:
+        m=tx.models
+        r=tx.require(m.GameRound,c.round_id)
+        assert (r.phase,r.mode,r.bank_id)==('SPINNING','DARE',data.dare_id)
+        assert json.loads(r.question_snapshot_json)['code']==sel.question.code
+        assert json.loads(r.wheel_labels_json)==list(c.state.round_labels)
+        assert (r.student_index,r.mode_index,r.question_slot)==(sel.student_index,sel.mode_index,sel.question_slot)
+        assert {a.student_id:a.present for a in r.attendance}=={i:int(i!=data.student_ids[0]) for i in data.student_ids}
+    c.set_present(())
+    c.abort()
+    c.advance()
+    c.set_present(data.randomizer.students)
+    c.spin()
+    with db.transaction() as tx:
+        assert tx.require(tx.models.GameRound,c.round_id).round_number==2
+    c.abort()
+    c.end()
+
+def test_round_scoring_lifecycle(setup):
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    c.configure(8)
+    c.spin()
+    c._reveal(1,c.state.selection)
+    c.end_response()
+    c.complete_votes(1,0,0)
+    with db.transaction() as tx:
+        m=tx.models
+        assert tx.require(m.GameRound,c.round_id).phase=='SCORED'
+        assert tx.require(m.RoundVote,c.round_id).score_delta==100
+    c.end()
+
+def test_abandon_open_round(setup):
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    c.spin()
+    key=c.round_id
+    restarted=controller(db,data)
+    restarted.abandon_previous(c.session_id,confirmed=True)
+    with db.transaction() as tx:
+        assert tx.require(tx.models.GameRound,key).phase=='SKIPPED'
+        assert tx.require(tx.models.GameSession,c.session_id).status=='ABANDONED'
+
+def test_round_insert_failure_does_not_publish(setup):
+    from sqlalchemy import text
+    from database.repository import ConstraintViolation
+    db,data=setup
+    c=controller(db,data)
+    c.start('APPC','2')
+    with db.engine.begin() as conn:
+        conn.execute(text("CREATE TRIGGER test_round_failure BEFORE INSERT ON game_rounds BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+    revision=c.state.revision
+    with pytest.raises(ConstraintViolation):
+        c.spin()
+    assert c.state.phase==Phase.READY and c.state.revision==revision
+    assert c.round_id is None
+    with db.transaction() as tx:
+        assert tx.require(tx.models.GameSession,c.session_id).next_round_number==1

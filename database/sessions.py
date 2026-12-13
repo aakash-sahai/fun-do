@@ -1,5 +1,7 @@
 """Atomic session and participant snapshots; gameplay rounds follow in M6.4."""
 from datetime import datetime, timezone
+from dataclasses import asdict
+import json
 
 class SessionStore:
     def __init__(self,database,master_data):
@@ -59,8 +61,11 @@ class SessionStore:
             row=tx.require(m.GameSession,session_id)
             if row.status!='ACTIVE':
                 raise RuntimeError('Session is no longer active')
-            if tx.list(m.GameRound,filters={'session_id':session_id}):
-                raise RuntimeError('Session contains persisted rounds; recovery is required')
+            for round_row in tx.list(m.GameRound,filters={'session_id':session_id}):
+                if round_row.phase in ('SPINNING','RESPONDING','VOTING'):
+                    tx.update(m.GameRound,round_row.round_id,phase='SKIPPED',
+                              timer_deadline_utc=None,paused_remaining_seconds=None,
+                              draft_up_count=0,draft_neutral_count=0,draft_down_count=0)
             tx.update(m.GameSession,session_id,status='ABANDONED',
                       ended_at=datetime.now(timezone.utc).isoformat())
 
@@ -82,3 +87,46 @@ class SessionStore:
                 value=int(row.student_id in present)
                 if row.present!=value:
                     tx.update(m.SessionParticipant,(session_id,row.student_id),present=value)
+
+    def create_round(self,session_id,state,selection,seconds,source):
+        with self.database.transaction() as tx:
+            m=tx.models
+            session=tx.require(m.GameSession,session_id)
+            if session.status!='ACTIVE' or session.next_round_number!=state.round_number:
+                raise RuntimeError('Invalid session or round number')
+            mode=selection.mode.upper()
+            bank_id=session.truth_bank_id if mode=='TRUTH' else session.dare_bank_id
+            items=tx.list(m.QuestionBankItem,filters={'bank_id':bank_id})
+            matches=[i.question_id for i in items if i.question.code==selection.question.code]
+            if len(matches)!=1:
+                raise ValueError('Selected question not in session bank')
+            rows=tx.list(m.SessionParticipant,filters={'session_id':session_id},
+                         order_by=(m.SessionParticipant.student_id,))
+            present=tuple(r.display_name_snapshot for r in rows if r.present)
+            if present!=state.present:
+                raise RuntimeError('Attendance changed')
+            student_id=None if selection.is_ghost else next(
+                r.student_id for r in rows if r.display_name_snapshot==selection.student)
+            row=tx.add(m.GameRound,session_id=session_id,round_number=state.round_number,
+                student_id=student_id,is_ghost=int(selection.is_ghost),mode=mode,
+                bank_id=bank_id,question_id=matches[0],
+                question_snapshot_json=json.dumps(asdict(selection.question),ensure_ascii=False),
+                effective_seconds=seconds,timer_total_seconds=seconds,timer_source=source,
+                student_index=selection.student_index,mode_index=selection.mode_index,
+                question_slot=selection.question_slot,wheel_labels_json=json.dumps(state.wheel_labels),
+                truth_sectors=state.truth_sectors,
+                eligible_voters=0 if selection.is_ghost else max(1,len(present)-1))
+            key=row.round_id
+            tx.update(m.GameSession,session_id,next_round_number=state.round_number+1)
+            return key
+
+    def transition_round(self,round_id,phase,**values):
+        with self.database.transaction() as tx:
+            tx.update(tx.models.GameRound,round_id,phase=phase,**values)
+
+    def score_round(self,round_id,state,counts,delta):
+        with self.database.transaction() as tx:
+            tx.add(tx.models.RoundVote,round_id=round_id,
+                evaluation_source='TEACHER' if state.teacher_evaluation else 'CLASS',
+                eligible_voters=state.eligible_voters,up_count=counts[0],
+                neutral_count=counts[1],down_count=counts[2],score_delta=delta)

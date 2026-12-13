@@ -17,6 +17,7 @@ class SessionController:
         self.settings_store = settings_store
         self.session_store = session_store
         self.session_id = None
+        self.round_id = None
         self.unfinished_session = session_store.unfinished() if session_store is not None else None
         self.state = State(**(settings_store.load() if settings_store is not None else {}))
         self._listeners = set()
@@ -91,18 +92,21 @@ class SessionController:
             self._publish(truth_duration=truth, dare_duration=dare, override_dare_duration=override)
 
     def response_duration(self, selection):
+        return self.response_config(selection)[0]
+
+    def response_config(self, selection):
         if selection.mode == "Truth":
-            return self.state.truth_duration
+            return self.state.truth_duration, "TRUTH_GLOBAL"
         if not self.state.override_dare_duration:
             question_time = duration_seconds(getattr(selection.question, "time_minutes", None))
             if question_time is not None:
-                return question_time
+                return question_time, "QUESTION"
             loaded = getattr(self, "loaded_dare_bank", None)
             if loaded is not None:
                 bank_time = duration_seconds(loaded.bank.default_time_minutes)
                 if bank_time is not None:
-                    return bank_time
-        return self.state.dare_duration
+                    return bank_time, "BANK_DEFAULT"
+        return self.state.dare_duration, "OVERRIDE" if self.state.override_dare_duration else "DARE_GLOBAL"
 
     def set_present(self, students):
         self._require(Phase.READY, Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING, Phase.ROUND_COMPLETE)
@@ -119,12 +123,17 @@ class SessionController:
 
     def abort(self):
         self._require(Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.RESPONDING, Phase.VOTING)
+        if self.session_store is not None:
+            self.session_store.transition_round(self.round_id,'SKIPPED')
         self._publish(phase=Phase.ROUND_COMPLETE, selection=None, student_revealed=False, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def spin(self):
         self._require(Phase.READY)
         selection = self.randomizer.select(self.state.truth_sectors, present=self.state.present, repeat_questions=self.repeat_questions)
         number = self.state.round_number
+        if self.session_store is not None:
+            seconds,source=self.response_config(selection)
+            self.round_id=self.session_store.create_round(self.session_id,self.state,selection,seconds,source)
         self._publish(phase=Phase.SPINNING, selection=selection, student_revealed=False, round_number=number, started=self.clock(), round_labels=self.state.wheel_labels)
         self.schedule(DURATIONS[0], lambda: self._student_stop(number, selection))
         self.schedule(max(DURATIONS), lambda: self._reveal(number, selection))
@@ -136,6 +145,9 @@ class SessionController:
     def _reveal(self, number, selection):
         if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
             duration = self.response_duration(selection)
+            if self.session_store is not None:
+                from datetime import datetime, timezone
+                self.session_store.transition_round(self.round_id,'RESPONDING',revealed_at=datetime.now(timezone.utc).isoformat())
             if not self.repeat_questions:
                 self.randomizer.mark_revealed(selection)
             self._set_timer(Countdown(duration, self.clock()+duration), phase=Phase.QUESTION_REVEALED, student_revealed=True)
@@ -179,6 +191,8 @@ class SessionController:
 
     def end_response(self):
         t = self._active_timer()
+        if self.session_store is not None:
+            self.session_store.transition_round(self.round_id,'GHOST_COMPLETE' if self.state.selection.is_ghost else 'VOTING')
         self._publish(timer=Countdown(t.total, None, 0, True), phase=Phase.ROUND_COMPLETE if self.state.selection.is_ghost else Phase.VOTING)
 
     def preview_votes(self, up, neutral, down):
@@ -217,15 +231,20 @@ class SessionController:
     def complete_votes(self, up, neutral, down):
         delta = self.preview_votes(up, neutral, down)
         student = self.state.selection.student
+        if self.session_store is not None:
+            self.session_store.score_round(self.round_id,self.state,(up,neutral,down),delta)
         self._publish(phase=Phase.ROUND_COMPLETE, timer=None, round_score=delta,
                       round_votes=(up, neutral, down), draft_votes=(0,0,0), scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
 
     def skip_scoring(self):
         self._require(Phase.VOTING)
+        if self.session_store is not None:
+            self.session_store.transition_round(self.round_id,'SKIPPED')
         self._publish(phase=Phase.ROUND_COMPLETE, timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def advance(self):
         self._require(Phase.ROUND_COMPLETE)
+        self.round_id=None
         self._publish(phase=Phase.READY, round_number=self.state.round_number+1, selection=None, student_revealed=False, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def end(self):
@@ -233,4 +252,5 @@ class SessionController:
         if self.session_store is not None:
             self.session_store.end(self.session_id)
             self.session_id = None
+            self.round_id = None
         self._publish(phase=Phase.NO_SESSION, class_name='', period='', scores=(), selection=None, round_number=0, student_revealed=False, present=(), round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
