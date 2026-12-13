@@ -3,12 +3,7 @@ from dataclasses import dataclass
 import random
 
 
-@dataclass(frozen=True)
-class Question:
-    code: str
-    mode: str
-    prompt: str
-    options: tuple[str, ...] = ()
+from engine.question_bank import Question
 
 @dataclass(frozen=True)
 class Selection:
