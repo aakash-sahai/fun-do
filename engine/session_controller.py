@@ -17,6 +17,7 @@ class SessionController:
         self.settings_store = settings_store
         self.state = State(**(settings_store.load() if settings_store is not None else {}))
         self._listeners = set()
+        self.repeat_questions = settings_store.repeat_questions() if settings_store is not None and hasattr(settings_store,'repeat_questions') else True
 
     def subscribe(self, listener):
         self._listeners.add(listener)
@@ -39,6 +40,7 @@ class SessionController:
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
+        self.randomizer.reset_questions()
         self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=1, selection=None, present=self.randomizer.students, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))
 
     def configure(self, n):
@@ -48,6 +50,15 @@ class SessionController:
             if self.settings_store is not None:
                 self.settings_store.save(truth_sectors=n)
             self._publish(truth_sectors=n)
+
+    def configure_repetition(self, repeat):
+        self._require(Phase.NO_SESSION)
+        if type(repeat) is not bool:
+            raise ValueError('Repeat questions must be boolean')
+        if self.settings_store is not None:
+            self.settings_store.save(repeat_questions=int(repeat))
+        self.repeat_questions = repeat
+        self._publish()
 
     def configure_timers(self, truth_minutes, dare_minutes, override=False):
         self._require(Phase.NO_SESSION, Phase.READY, Phase.ROUND_COMPLETE)
@@ -89,7 +100,7 @@ class SessionController:
 
     def spin(self):
         self._require(Phase.READY)
-        selection = self.randomizer.select(self.state.truth_sectors, present=self.state.present)
+        selection = self.randomizer.select(self.state.truth_sectors, present=self.state.present, repeat_questions=self.repeat_questions)
         number = self.state.round_number
         self._publish(phase=Phase.SPINNING, selection=selection, student_revealed=False, round_number=number, started=self.clock(), round_labels=self.state.wheel_labels)
         self.schedule(DURATIONS[0], lambda: self._student_stop(number, selection))
@@ -102,6 +113,8 @@ class SessionController:
     def _reveal(self, number, selection):
         if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
             duration = self.response_duration(selection)
+            if not self.repeat_questions:
+                self.randomizer.mark_revealed(selection)
             self._set_timer(Countdown(duration, self.clock()+duration), phase=Phase.QUESTION_REVEALED, student_revealed=True)
 
     def _set_timer(self, timer, **changes):

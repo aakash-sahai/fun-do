@@ -26,6 +26,7 @@ class Randomizer:
         self.banks = {'Truth': tuple(truth), 'Dare': tuple(dare)}
         self.rng = rng if rng is not None else random.Random()
         self.slots = slots
+        self.reset_questions()
         if len(self.students) < 2 or len(set(self.students)) != len(self.students):
             raise ValueError('Need at least two distinct student labels')
         if any(not isinstance(s, str) or not s.strip() for s in self.students):
@@ -38,7 +39,16 @@ class Randomizer:
             if len({q.code for q in bank}) != len(bank):
                 raise ValueError('Duplicate question code')
 
-    def select(self, truth_sectors=4, *, present=None):
+    def reset_questions(self):
+        self._used = {'Truth': set(), 'Dare': set()}
+
+    def mark_revealed(self, selection):
+        used = self._used[selection.mode]
+        if len(used) == len(self.banks[selection.mode]):
+            used.clear()
+        used.add(selection.question.code)
+
+    def select(self, truth_sectors=4, *, present=None, repeat_questions=True):
         students = self.students if present is None else tuple(present)
         if not students:
             raise ValueError("No students present")
@@ -49,6 +59,9 @@ class Randomizer:
         student_index = self.rng.randrange(len(students))
         mode_index = self.rng.randrange(8)
         mode = labels[mode_index]
-        question = self.rng.choice(self.banks[mode])
+        bank = self.banks[mode]
+        if not repeat_questions:
+            bank = tuple(q for q in bank if q.code not in self._used[mode]) or bank
+        question = self.rng.choice(bank)
         return Selection(students[student_index], mode, question,
                          student_index, mode_index, self.rng.randrange(self.slots), ghost and student_index == 1)

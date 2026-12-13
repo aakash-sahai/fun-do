@@ -15,6 +15,7 @@ def build_admin(controller):
     period = pn.widgets.TextInput(name='Period',value='2', width=90)
     odds = pn.widgets.IntSlider(name='Truth sectors (out of 8)',start=0,end=8,value=controller.state.truth_sectors)
     probability = pn.pane.Str('')
+    repeat = pn.widgets.Checkbox(name='Allow repeated questions',value=controller.repeat_questions)
     votes = [pn.widgets.IntInput(name='', value=0, start=0, step=1, width=90, sizing_mode='fixed') for label in ('Thumbs up', 'Neutral / sideways', 'Thumbs down')]
     vote_panel = pn.Column(visible=False)
     vote_selection = None
@@ -35,6 +36,7 @@ def build_admin(controller):
         b = pn.widgets.Button(name=label,button_type='primary')
         b.on_click(lambda event: command(fn))
         return b
+    repeat.param.watch(lambda event: command(lambda: controller.configure_repetition(event.new)) if not updating else None,'value')
     timer_settings, render_timer_settings = build_timer_settings(controller, command)
     def toggle_session():
         if controller.state.phase == Phase.NO_SESSION:
@@ -95,6 +97,8 @@ def build_admin(controller):
             update_header(header_context, state)
             if p != Phase.NO_SESSION:
                 name.value,period.value = state.class_name,state.period
+            repeat.disabled = p != Phase.NO_SESSION
+            repeat.value = controller.repeat_questions
             odds.disabled = p not in (Phase.NO_SESSION,Phase.READY)
             odds.value = state.truth_sectors
             probability.object = f'Truth: {state.truth_sectors/8:.1%} | Dare: {(8-state.truth_sectors)/8:.1%}'
@@ -142,6 +146,6 @@ def build_admin(controller):
         finally:
             updating = False
     bind(controller,pn.state.curdoc,render)
-    controls = pn.Column(odds,probability,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
+    controls = pn.Column(odds,probability,repeat,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
     body = pn.Row(controls, board, sizing_mode="stretch_width")
     return pn.Column(header, body, sizing_mode="stretch_width")

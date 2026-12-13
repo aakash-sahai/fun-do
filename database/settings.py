@@ -11,6 +11,10 @@ class SettingsStore:
                         override_dare_duration=bool(row.override_dare),
                         truth_sectors=row.truth_sectors)
 
+    def repeat_questions(self):
+        with self.database.transaction() as tx:
+            return bool(tx.require(tx.models.AppSettings,1).repeat_questions)
+
     def save(self, **changes):
         allowed = {'truth_seconds','dare_seconds','override_dare','truth_sectors',
                    'repeat_students','repeat_questions'}

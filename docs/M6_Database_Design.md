@@ -90,3 +90,6 @@ Truth import CLI: `python -m database.import_truth path/to/Truth.xlsx [--db path
 
 ## M6.3.5 startup
 Default startup seeds and reads demo roster and built-in banks from SQLite. Select persisted current versions with --truth-bank-id and --dare-bank-id (external IDs), or import at startup with --truth-bank and --dare-bank. Options mutually exclusive per mode. Public and admin question displays resolve assets from the selected mode's bank. Demo roster remains the only startup roster; class selection and stable student IDs in gameplay deferred. Startup does not yet persist game sessions or scores. Explicit selection is per launch, not saved as a preference.
+
+## M6.3.6 question repetition
+Admin checkbox Allow repeated questions uses existing repeat_questions setting (default unchanged: enabled). Editable before session start only. Disabled means independent shuffled-by-random-choice pools, consumed on reveal, reset at new session, replenished after exhaustion. Aborted unrevealed spins do not consume a question. Cycle boundary may repeat the last question. Recovery of pools deferred to persistent round history.
