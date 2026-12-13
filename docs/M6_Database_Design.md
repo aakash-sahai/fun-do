@@ -140,3 +140,6 @@ Explicit offline `python -m database.initialize_v3 --migrate` creates a `.v2.bak
 
 ### M6.6.2 — Runtime updates
 Active-session configuration writes update runtime and global settings in one transaction; original session configuration is unchanged. Advance acknowledges the latest terminal round before clearing controller selection. Schema v2 regression compatibility is retained (global settings only, no acknowledgement). Diagnostics display runtime configuration and check acknowledgement bounds and open rounds. Missing runtime rows remain permitted for migrated legacy sessions.
+
+### M6.6.3 — Recovery inspection
+`python -m database.recovery` opens a read-only SQLite connection and explicit read transaction. Frozen snapshots contain immutable scalar row mappings, historical bank identities, participant snapshots, rounds, attendance, votes, adjustments and leaderboard. Legacy sessions are classified separately. Recovery phase is derived from acknowledgement and latest round. Full question-object reconstruction and exact serialized field comparison are deferred to the master-data/selection recovery increments. No controller or UI resumption is enabled.

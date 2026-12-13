@@ -152,3 +152,70 @@ def test_runtime_diagnostics(tmp_path):
         assert not ok and 'FAIL  Runtime acknowledgement' in output
     finally:
         engine.dispose()
+
+def test_recovery_snapshot_phases(tmp_path):
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    assert read_snapshot(path) is None
+    engine,db,c=start(path)
+    try:
+        c.configure(8)
+        assert read_snapshot(path).phase=='READY'
+        c.spin()
+        assert read_snapshot(path).phase=='SPINNING'
+        c._reveal(c.state.round_number,c.state.selection)
+        assert read_snapshot(path).phase=='RESPONDING'
+        c.pause_timer()
+        assert read_snapshot(path).rounds[-1].record['paused_remaining_seconds'] is not None
+        c.end_response()
+        c.set_vote(0,1)
+        assert read_snapshot(path).phase=='VOTING'
+        c.submit_draft()
+        snapshot=read_snapshot(path)
+        assert snapshot.phase=='ROUND_COMPLETE'
+        assert snapshot.rounds[-1].vote['score_delta']==100
+        c.advance()
+        assert read_snapshot(path).phase=='READY'
+        c.end()
+        assert read_snapshot(path) is None
+    finally:
+        engine.dispose()
+
+def test_recovery_immutable_and_read_only(tmp_path):
+    from database.recovery import read_snapshot
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        before=path.read_bytes()
+        snapshot=read_snapshot(path)
+        with pytest.raises(TypeError):
+            snapshot.runtime['truth_sectors']=0
+        with pytest.raises(TypeError):
+            snapshot.participants[0]['present']=0
+        assert read_snapshot(path)==snapshot
+        assert path.read_bytes()==before
+    finally:
+        engine.dispose()
+
+def test_recovery_legacy(tmp_path):
+    from database.recovery import read_snapshot
+    path=initialize_v2(tmp_path/'game.db')
+    engine,db,c=start(path)
+    engine.dispose()
+    initialize_v3(path,migrate=True)
+    assert read_snapshot(path).phase=='LEGACY'
+
+def test_recovery_rejects_acknowledged_open_round(tmp_path):
+    from database.recovery import read_snapshot, RecoveryError
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.spin()
+        with engine.begin() as conn:
+            conn.exec_driver_sql('UPDATE session_runtime SET last_acknowledged_round=1')
+        before=path.read_bytes()
+        with pytest.raises(RecoveryError,match='Open round'):
+            read_snapshot(path)
+        assert path.read_bytes()==before
+    finally:
+        engine.dispose()
