@@ -391,6 +391,11 @@ class QuestionBankStore:
         with self.database.transaction() as tx:
             return self._read(tx,tx.require(tx.models.QuestionBank,bank_id))[0]
 
+    def export_bank(self,bank_id):
+        """Return an import-compatible package for a selected published version."""
+        from engine.bank_export import export_loaded
+        return export_loaded(self.loaded_bank(bank_id))
+
     def loaded_bank(self,bank_id):
         with self.database.transaction() as tx:
             bank=tx.require(tx.models.QuestionBank,bank_id)

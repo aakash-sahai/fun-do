@@ -8,7 +8,7 @@ import re
 import stat
 import zipfile
 from openpyxl import load_workbook
-from engine.question_bank import DareQuestion, QuestionBank, asset_path
+from engine.question_bank import DareQuestion, QuestionBank, asset_path, minutes_from_seconds
 
 HEADERS = ('question_id','question_type','topic','prompt','option_a','option_b','option_c','option_d','correct_answer','worked_solution','prompt_image','solution_image','exemplar_file','time_minutes')
 FIELDS = ('Bank ID','Bank Name','Subject','Description','Format Version','Default Time (minutes)')
@@ -82,6 +82,17 @@ def _text(v, default=''):
     raise ValueError('Expected text or numeric literal')
 
 
+def _duration_cell(value):
+    # Explicit seconds literal preserves durations that Excel minutes cannot
+    # represent exactly. Existing numeric-minute cells remain unchanged.
+    if isinstance(value,str) and re.fullmatch(r'[1-9][0-9]{0,18}s',value):
+        seconds=int(value[:-1])
+        if seconds>2**63-1:
+            raise ValueError('Duration exceeds supported seconds range')
+        return minutes_from_seconds(seconds)
+    return value
+
+
 def _validate_assets(q, assets):
     for path in (q.prompt_image,q.solution_image,q.exemplar_file):
         if path and path not in assets:
@@ -120,7 +131,7 @@ def load_bank(source):
                     if values is None: raise ValueError('Formulas/errors not permitted')
                     d = dict(zip(HEADERS,values))
                     options = tuple(_text(d[k]) for k in HEADERS[4:8])
-                    q = DareQuestion(_text(d['question_id']), 'Dare', _text(d['prompt']), options if any(options) else (), question_type=_text(d['question_type']), topic=_text(d['topic']), correct_answer=_text(d['correct_answer']), worked_solution=_text(d['worked_solution']), prompt_image=_text(d['prompt_image'],None), solution_image=_text(d['solution_image'],None), exemplar_file=_text(d['exemplar_file'],None), time_minutes=d['time_minutes'])
+                    q = DareQuestion(_text(d['question_id']), 'Dare', _text(d['prompt']), options if any(options) else (), question_type=_text(d['question_type']), topic=_text(d['topic']), correct_answer=_text(d['correct_answer']), worked_solution=_text(d['worked_solution']), prompt_image=_text(d['prompt_image'],None), solution_image=_text(d['solution_image'],None), exemplar_file=_text(d['exemplar_file'],None), time_minutes=_duration_cell(d['time_minutes']))
                     if q.code in ids: raise ValueError('Duplicate question ID')
                     ids.add(q.code)
                     _validate_assets(q,files)
@@ -128,7 +139,7 @@ def load_bank(source):
                 except (ValueError, TypeError) as e:
                     errors.append(f'Questions row {n} ({values[0] if values else "?"}): {e}')
             try:
-                bank = QuestionBank(_text(metadata.get('Bank ID')), _text(metadata.get('Bank Name')), _text(metadata.get('Subject')), tuple(questions), description=_text(metadata.get('Description')), format_version=_text(metadata.get('Format Version')), default_time_minutes=metadata.get('Default Time (minutes)'))
+                bank = QuestionBank(_text(metadata.get('Bank ID')), _text(metadata.get('Bank Name')), _text(metadata.get('Subject')), tuple(questions), description=_text(metadata.get('Description')), format_version=_text(metadata.get('Format Version')), default_time_minutes=_duration_cell(metadata.get('Default Time (minutes)')))
             except ValueError as e:
                 errors.append(f'Bank metadata/content: {e}')
             if errors: raise BankImportError(errors)

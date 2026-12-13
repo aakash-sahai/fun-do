@@ -209,33 +209,51 @@ class DraftStore:
             if not catalog.versions:
                 raise ValueError('Catalog has no published versions')
             bank=catalog.versions[-1]
-            questions,assets=QuestionBankStore(self.database)._read(tx,bank)
-            values.update(base_bank_id=bank.bank_id,base_source_hash=bank.source_hash,
-                name=bank.name,subject=bank.subject,description=bank.description or '',
-                format_version=bank.format_version,default_time_seconds=bank.default_time_seconds)
-            draft=tx.add(m.BankDraft,**values)
-            did=draft.draft_id
-            for position,q in enumerate(questions,1):
-                item=bank.ordered_items[position-1].item
-                raw=tx.require(m.Question,item.question_id)
-                if raw.code!=q.code:
-                    raise ValueError('Cannot copy inactive or inconsistent bank membership')
-                payload=dict(schema_version=1,question_id=q.code,
-                    question_type=raw.question_type,topic=getattr(q,'topic',''),
-                    prompt=q.prompt,correct_answer=getattr(q,'correct_answer',None),
-                    worked_solution=getattr(q,'worked_solution',''),
-                    prompt_image=getattr(q,'prompt_image',None),
-                    solution_image=getattr(q,'solution_image',None),
-                    exemplar_file=getattr(q,'exemplar_file',None),time_seconds=raw.time_seconds)
-                for i,label in enumerate('abcd'):
-                    payload['option_'+label]=q.options[i] if i<len(q.options) else None
-                tx.add(m.DraftQuestion,draft_id=did,position=position,
-                    payload_json=json.dumps(payload,ensure_ascii=False,sort_keys=True))
-            if len(questions)!=len(bank.ordered_items):
-                raise ValueError('Cannot copy inactive bank membership')
-            for path,content in assets.items():
-                tx.add(m.DraftAsset,draft_id=did,relative_path=path,content=content)
-            return _record(tx.require(m.BankDraft,did))
+            values.update(base_bank_id=bank.bank_id,base_source_hash=bank.source_hash)
+            return self._copy_bank(tx,bank,values)
+
+    def duplicate_bank(self,bank_id,new_external_id,*,name=None):
+        """Copy a selected published version into a new independent draft."""
+        with management_transaction(self.database) as tx:
+            _require_schema(tx)
+            m=tx.models
+            bank=tx.require(m.QuestionBank,bank_id)
+            external_id,mode=_identity(new_external_id,bank.mode)
+            if tx.get(m.BankCatalog,(external_id,mode)) or tx.list(m.BankDraft,filters={'external_bank_id':external_id,'mode':mode}):
+                raise ValueError('Destination bank identifier already exists')
+            if name is not None and (not isinstance(name,str) or not name.strip() or '\x00' in name):
+                raise ValueError('Duplicate name must be nonempty text')
+            values=dict(draft_id=secrets.randbelow(2**63-1)+1,external_bank_id=external_id,mode=mode)
+            return self._copy_bank(tx,bank,values,name=name if name is not None else bank.name+' (copy)')
+
+    def _copy_bank(self,tx,bank,values,*,name=None):
+        m=tx.models
+        questions,assets=QuestionBankStore(self.database)._read(tx,bank)
+        values.update(name=bank.name if name is None else name,subject=bank.subject,description=bank.description or '',
+            format_version=bank.format_version,default_time_seconds=bank.default_time_seconds)
+        draft=tx.add(m.BankDraft,**values)
+        did=draft.draft_id
+        for position,q in enumerate(questions,1):
+            item=bank.ordered_items[position-1].item
+            raw=tx.require(m.Question,item.question_id)
+            if raw.code!=q.code:
+                raise ValueError('Cannot copy inactive or inconsistent bank membership')
+            payload=dict(schema_version=1,question_id=q.code,
+                question_type=raw.question_type,topic=getattr(q,'topic',''),
+                prompt=q.prompt,correct_answer=getattr(q,'correct_answer',None),
+                worked_solution=getattr(q,'worked_solution',''),
+                prompt_image=getattr(q,'prompt_image',None),
+                solution_image=getattr(q,'solution_image',None),
+                exemplar_file=getattr(q,'exemplar_file',None),time_seconds=raw.time_seconds)
+            for i,label in enumerate('abcd'):
+                payload['option_'+label]=q.options[i] if i<len(q.options) else None
+            tx.add(m.DraftQuestion,draft_id=did,position=position,
+                payload_json=json.dumps(payload,ensure_ascii=False,sort_keys=True))
+        if len(questions)!=len(bank.ordered_items):
+            raise ValueError('Cannot copy inactive bank membership')
+        for path,content in assets.items():
+            tx.add(m.DraftAsset,draft_id=did,relative_path=path,content=content)
+        return _record(tx.require(m.BankDraft,did))
 
     def update_metadata(self,draft_id,*,expected_revision,**changes):
         """Save a partial metadata update using the caller's last revision."""
