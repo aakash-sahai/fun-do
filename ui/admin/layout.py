@@ -60,8 +60,18 @@ def build_admin(controller):
                          confirm_abandon,abandon,visible=False)
     header, header_context = build_header(name, period, start)
     spin = button('Spin',controller.spin)
-    complete = button('Submit votes',lambda:controller.submit_draft(selection=vote_selection))
-    skip = button('Skip scoring',controller.skip_scoring)
+    complete = pn.widgets.Button(name='Submit votes',button_type='primary',disabled=True)
+    skip = pn.widgets.Button(name='Skip scoring',button_type='primary',disabled=True)
+    # Bind controls to the selection that created them, not a mutable current
+    # selection. A delayed browser event must never submit a later round.
+    def voting_buttons(selected):
+        def submit():
+            controller.submit_draft(selection=selected)
+        def discard():
+            if selected is not controller.state.selection:
+                raise RuntimeError('Stale round')
+            controller.skip_scoring()
+        return button('Submit votes',submit),button('Skip scoring',discard)
     def preview(*args):
         state = controller.state
         complete.disabled = True
@@ -84,8 +94,6 @@ def build_admin(controller):
                 finally:
                     updating = False
             preview()
-    for i, w in enumerate(votes):
-        w.param.watch(lambda event, i=i: vote_change(i, event), 'value')
     vote_visual = pn.Column(sizing_mode='stretch_width')
     vote_panel.objects = [vote_visual, pn.Row(complete, skip)]
     pause = button('Pause',controller.pause_timer)
@@ -113,7 +121,7 @@ def build_admin(controller):
             command(lambda:controller.configure(event.new))
     odds.param.watch(change,'value')
     def render(state):
-        nonlocal updating, vote_selection, displayed_selection, recovery_id
+        nonlocal updating, vote_selection, displayed_selection, recovery_id, complete, skip, votes
         updating = True
         try:
             p = state.phase
@@ -148,8 +156,18 @@ def build_admin(controller):
             spin.disabled = p != Phase.READY or not state.present
             abort.disabled = p not in (Phase.SPINNING, Phase.QUESTION_REVEALED, Phase.VOTING)
             vote_panel.visible = p == Phase.VOTING
+            selected = state.selection if p == Phase.VOTING else None
+            if selected is not vote_selection and selected is not None:
+                complete, skip = voting_buttons(selected)
+                votes = [pn.widgets.IntInput(name='',value=0,start=0,step=1,width=90,sizing_mode='fixed') for _ in range(3)]
+                for i,w in enumerate(votes):
+                    def changed(event,i=i,selected=selected):
+                        if selected is vote_selection and selected is controller.state.selection:
+                            vote_change(i,event)
+                    w.param.watch(changed,'value')
+                vote_panel.objects = [vote_visual,pn.Row(complete,skip)]
             skip.disabled = p != Phase.VOTING
-            vote_selection = state.selection if p == Phase.VOTING else None
+            vote_selection = selected
             for w, count in zip(votes, state.draft_votes):
                 w.value = count
             preview()

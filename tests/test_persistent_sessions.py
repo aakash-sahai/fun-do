@@ -718,3 +718,68 @@ def test_leaderboard_session_isolation(setup):
     assert c.state.scores==c.session_store.leaderboard(c.session_id)
     assert all(v==0 for _,v in c.state.scores)
     assert c.session_store.leaderboard(first)==scores
+
+
+def test_duplicate_submission_preserves_registered_score(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,1)
+    selection=c.state.selection
+    voting=c.state
+    c.submit_draft(selection=selection)
+    completed=c.state
+    with pytest.raises(RuntimeError):
+        c.submit_draft(selection=selection)
+    with pytest.raises(RuntimeError):
+        c.session_store.score_round(c.round_id,voting,(1,0,0),100)
+    assert c.state is completed
+    assert c.session_store.leaderboard(c.session_id)==completed.scores
+    with db.transaction() as tx:
+        assert len(tx.list(tx.models.RoundVote,filters={'round_id':c.round_id}))==1
+
+
+def test_stale_submission_cannot_score_next_round(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    selected=c.state.selection
+    c.complete_votes(1,0,0)
+    c.advance()
+    c.spin()
+    callbacks[-1]()
+    c.end_response()
+    c.set_vote(0,1)
+    old=c.state
+    with pytest.raises(RuntimeError,match='Stale round'):
+        c.submit_draft(selection=selected)
+    assert c.state is old and draft_row(db,c.round_id)==(1,0,0)
+    with db.transaction() as tx:
+        assert tx.get(tx.models.RoundVote,c.round_id) is None
+    c.submit_draft(selection=c.state.selection)
+    assert sum(v for _,v in c.state.scores)==200
+
+
+def test_registration_insert_failure_retry_once(setup):
+    from sqlalchemy import text
+    from database.repository import ConstraintViolation
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,1)
+    old=c.state
+    with db.engine.begin() as conn:
+        conn.execute(text("CREATE TRIGGER fail_vote BEFORE INSERT ON round_votes BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+    with pytest.raises(ConstraintViolation):
+        c.submit_draft(selection=old.selection)
+    assert c.state is old and draft_row(db,c.round_id)==(1,0,0)
+    with db.engine.begin() as conn:
+        conn.execute(text('DROP TRIGGER fail_vote'))
+    c.submit_draft(selection=old.selection)
+    with pytest.raises(RuntimeError):
+        c.submit_draft(selection=old.selection)
+    assert sum(v for _,v in c.state.scores)==100
+    assert c.state.scores==c.session_store.leaderboard(c.session_id)
