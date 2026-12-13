@@ -96,3 +96,6 @@ Admin checkbox Allow repeated questions uses existing repeat_questions setting (
 
 ## M6.4.1 persistent sessions
 SessionStore atomically creates session and stable participant snapshots before READY, and closes before NO_SESSION. The current startup demo class remains the roster identity; editable class/period are display snapshots only. Existing ACTIVE sessions block new sessions until recovery is implemented. Rounds, attendance changes and score updates remain in memory in this increment; cleanly stop sessions before quitting. No migration.
+
+### M6.4.1a interrupted session handling
+On startup the controller reads the ACTIVE session snapshot. Admin disables START and offers confirmed abandonment. Abandonment is transactional, preserves participants, and rejects sessions with persisted rounds until recovery is implemented. Errors appear immediately below the header. No automatic abandonment or schema change. Single application process assumed; do not abandon a session owned by another running process.

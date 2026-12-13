@@ -19,7 +19,7 @@ def build_admin(controller):
     votes = [pn.widgets.IntInput(name='', value=0, start=0, step=1, width=90, sizing_mode='fixed') for label in ('Thumbs up', 'Neutral / sideways', 'Thumbs down')]
     vote_panel = pn.Column(visible=False)
     vote_selection = None
-    error = pn.pane.Str('')
+    error = pn.pane.Alert('', alert_type='danger', visible=False)
     board = pn.Column(width=250, min_width=250, sizing_mode="stretch_height")
     question = pn.Column()
     displayed_selection = None
@@ -30,8 +30,10 @@ def build_admin(controller):
         try:
             fn()
             error.object = ''
+            error.visible = False
         except (ValueError,RuntimeError) as exc:
             error.object = str(exc)
+            error.visible = True
     def button(label,fn):
         b = pn.widgets.Button(name=label,button_type='primary')
         b.on_click(lambda event: command(fn))
@@ -44,6 +46,18 @@ def build_admin(controller):
         else:
             controller.end()
     start = button('START SESSION', toggle_session)
+    recovery_message = pn.pane.Str('')
+    confirm_abandon = pn.widgets.Checkbox(name='I confirm that the previous session should be abandoned')
+    recovery_id = None
+    abandon = button('ABANDON PREVIOUS SESSION',
+                     lambda: controller.abandon_previous(recovery_id, confirmed=confirm_abandon.value))
+    abandon.button_type = 'danger'
+    abandon.disabled = True
+    confirm_abandon.param.watch(lambda event: setattr(abandon,'disabled',not event.new),'value')
+    recovery = pn.Column(pn.pane.Markdown('## Unfinished session detected'),
+                         recovery_message,
+                         pn.pane.Str('Resume is not available yet. Abandonment preserves stored records but cannot recover in-memory gameplay.'),
+                         confirm_abandon,abandon,visible=False)
     header, header_context = build_header(name, period, start)
     spin = button('Spin',controller.spin)
     complete = button('Submit votes',lambda:controller.submit_draft(selection=vote_selection))
@@ -85,7 +99,7 @@ def build_admin(controller):
             command(lambda:controller.configure(event.new))
     odds.param.watch(change,'value')
     def render(state):
-        nonlocal updating, vote_selection, displayed_selection
+        nonlocal updating, vote_selection, displayed_selection, recovery_id
         updating = True
         try:
             p = state.phase
@@ -94,6 +108,18 @@ def build_admin(controller):
             start.name = "START SESSION" if p == Phase.NO_SESSION else "STOP SESSION"
             start.button_type = "success" if p == Phase.NO_SESSION else "danger"
             start.disabled = p not in (Phase.NO_SESSION, Phase.READY, Phase.ROUND_COMPLETE)
+            pending = getattr(controller,'unfinished_session',None) if p == Phase.NO_SESSION else None
+            recovery.visible = pending is not None
+            if pending is not None:
+                key, class_label, period_label, started = pending
+                if recovery_id != key:
+                    confirm_abandon.value = False
+                recovery_id = key
+                recovery_message.object = f'Session {key}: {class_label} — Period {period_label}; started {started}'
+                start.disabled = True
+            else:
+                recovery_id = None
+                confirm_abandon.value = False
             update_header(header_context, state)
             if p != Phase.NO_SESSION:
                 name.value,period.value = state.class_name,state.period
@@ -146,6 +172,6 @@ def build_admin(controller):
         finally:
             updating = False
     bind(controller,pn.state.curdoc,render)
-    controls = pn.Column(odds,probability,repeat,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),error,countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
+    controls = pn.Column(odds,probability,repeat,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
     body = pn.Row(controls, board, sizing_mode="stretch_width")
-    return pn.Column(header, body, sizing_mode="stretch_width")
+    return pn.Column(header, error, recovery, body, sizing_mode="stretch_width")

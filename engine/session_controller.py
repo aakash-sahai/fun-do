@@ -17,6 +17,7 @@ class SessionController:
         self.settings_store = settings_store
         self.session_store = session_store
         self.session_id = None
+        self.unfinished_session = session_store.unfinished() if session_store is not None else None
         self.state = State(**(settings_store.load() if settings_store is not None else {}))
         self._listeners = set()
         self.repeat_questions = settings_store.repeat_questions() if settings_store is not None and hasattr(settings_store,'repeat_questions') else True
@@ -38,11 +39,25 @@ class SessionController:
         if self.state.phase not in phases:
             raise RuntimeError(f'Command not allowed in {self.state.phase.value}')
 
+    def abandon_previous(self, session_id, *, confirmed=False):
+        self._require(Phase.NO_SESSION)
+        if confirmed is not True:
+            raise ValueError('Confirm abandonment first')
+        if self.unfinished_session is None or self.unfinished_session[0]!=session_id:
+            raise RuntimeError('No matching unfinished session')
+        self.session_store.abandon(session_id)
+        self.unfinished_session = None
+        self._publish()
+
     def start(self, class_name, period):
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
             raise ValueError('Class and period required')
         if self.session_store is not None:
+            self.unfinished_session = self.session_store.unfinished()
+            if self.unfinished_session is not None:
+                self._publish()
+                raise RuntimeError('An unfinished persistent session exists; abandon it first')
             self.session_id = self.session_store.start(class_name.strip(),period.strip(),self.state,self.repeat_questions)
         self.randomizer.reset_questions()
         self._publish(phase=Phase.READY, class_name=class_name.strip(), period=period.strip(), scores=tuple((s,0) for s in self.randomizer.students), round_number=1, selection=None, present=self.randomizer.students, round_labels=(), timer=None, round_score=None, round_votes=None, draft_votes=(0,0,0))

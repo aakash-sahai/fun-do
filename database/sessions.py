@@ -44,3 +44,22 @@ class SessionStore:
                 raise RuntimeError('Session is not active')
             tx.update(tx.models.GameSession,session_id,status='ENDED',
                       ended_at=datetime.now(timezone.utc).isoformat())
+
+    def unfinished(self):
+        with self.database.transaction() as tx:
+            rows=tx.list(tx.models.GameSession,filters={'status':'ACTIVE'})
+            if not rows:
+                return None
+            row=rows[0]
+            return (row.session_id,row.class_name_snapshot,row.period_snapshot,row.started_at)
+
+    def abandon(self,session_id):
+        with self.database.transaction() as tx:
+            m=tx.models
+            row=tx.require(m.GameSession,session_id)
+            if row.status!='ACTIVE':
+                raise RuntimeError('Session is no longer active')
+            if tx.list(m.GameRound,filters={'session_id':session_id}):
+                raise RuntimeError('Session contains persisted rounds; recovery is required')
+            tx.update(m.GameSession,session_id,status='ABANDONED',
+                      ended_at=datetime.now(timezone.utc).isoformat())
