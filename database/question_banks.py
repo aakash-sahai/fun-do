@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass
 from database.management import management_transaction, require_management_unlocked
 from decimal import Decimal
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -96,6 +97,25 @@ class QuestionBankStore:
         with self.database.transaction() as tx:
             self._require_catalog(tx)
             return self._version_record(tx,tx.require(tx.models.QuestionBank,bank_id))
+
+    def archive_bank(self,external_id,mode):
+        return self._set_catalog_active(external_id,mode,False)
+
+    def restore_bank(self,external_id,mode):
+        return self._set_catalog_active(external_id,mode,True)
+
+    def _set_catalog_active(self,external_id,mode,active):
+        identity=(external_id,_catalog_mode(mode))
+        with management_transaction(self.database) as tx:
+            self._require_catalog(tx)
+            model=tx.models.BankCatalog
+            catalog=tx.require(model,identity)
+            if not active and catalog.external_bank_id.startswith('__builtin_'):
+                raise ValueError('Built-in banks cannot be archived')
+            if bool(catalog.active)!=active:
+                catalog=tx.update(model,identity,active=int(active),
+                    updated_at=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'))
+            return self._catalog_record(tx,catalog)
 
     def seed_builtin(self):
         """Both banks are seeded atomically; changed content gets a new version."""
