@@ -268,14 +268,14 @@ class DraftStore:
         result=_question_record(q)
         return _record(_advance_revision(tx,draft)),result
 
-    def update_question(self,draft_id,question_id,*,expected_revision,**fields):
+    def update_question(self,draft_id,draft_question_id,*,expected_revision,**fields):
         if not fields:
             raise ValueError('Supply question changes')
         with management_transaction(self.database) as tx:
             draft=_editable_draft(tx,draft_id,expected_revision)
-            q=_question_row(tx,draft_id,question_id)
+            q=_question_row(tx,draft_id,draft_question_id)
             payload=_question_payload(draft.mode,fields,json.loads(q.payload_json))
-            q=tx.update(tx.models.DraftQuestion,question_id,payload_json=_encode_question(payload))
+            q=tx.update(tx.models.DraftQuestion,draft_question_id,payload_json=_encode_question(payload))
             result=_question_record(q)
             return _record(_advance_revision(tx,draft)),result
 

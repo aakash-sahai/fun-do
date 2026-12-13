@@ -63,6 +63,7 @@ def test_duplicate_and_assets(context):
     assert any(i.field=='question_id' and i.draft_question_id==copy.draft_question_id for i in result.issues)
     assert any(i.asset_path=='exemplars/a.md' for i in result.issues)
     d,copy=s.update_question(d.draft_id,copy.draft_question_id,expected_revision=4,question_id='Q2')
+    assert copy.payload['question_id']=='Q2' and copy.position==2
     d,a=s.put_asset(d.draft_id,'images/a.png',b'image',expected_revision=5)
     assert s.validate_draft(d.draft_id).can_publish
 
