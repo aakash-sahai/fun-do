@@ -39,6 +39,16 @@ class BankCatalogRecord:
     latest: BankVersionRecord
     version_count: int
 
+@dataclass(frozen=True)
+class BankImportPreview:
+    loaded: LoadedBank
+    mode: str
+    source_hash: str
+    action: str
+    current: BankVersionRecord | None
+    proposed_version: int
+    active: bool
+
 def _catalog_mode(mode):
     if not isinstance(mode,str) or mode.upper() not in ('TRUTH','DARE'):
         raise ValueError('Mode must be TRUTH or DARE')
@@ -125,19 +135,32 @@ class QuestionBankStore:
                             DEMO_DARE_BANK.subject,DEMO_DARE_BANK.questions)
             return truth,dare
 
-    def _seed(self,tx,external_id,name,mode,subject,questions, *, imported=None):
-        m=tx.models
+    @staticmethod
+    def _content_hash(name,mode,subject,questions,imported=None):
         payload=json.dumps([name,mode,subject,[asdict(q) for q in questions]],
                            sort_keys=True,ensure_ascii=False)
         if imported is not None:
             payload=json.dumps([payload, imported.bank.description, imported.bank.format_version,
                 duration_seconds(imported.bank.default_time_minutes),
                 sorted((p,hashlib.sha256(b).hexdigest()) for p,b in imported.assets.items())])
-        digest=hashlib.sha256(payload.encode('utf-8')).hexdigest()
+        return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+
+    def _publication_decision(self,tx,external_id,mode,digest):
+        m=tx.models
         versions=tx.list(m.QuestionBank,filters={'external_bank_id':external_id,'mode':mode},
                          order_by=(m.QuestionBank.bank_version.desc(),))
         current=versions[0] if versions else None
-        if current is not None and current.source_hash==digest:
+        if current is None:
+            return None,'CREATE'
+        if current.source_hash==digest:
+            return current,'REUSE'
+        return current,'NEW_VERSION' if self._used(tx,current.bank_id) else 'REPLACE'
+
+    def _seed(self,tx,external_id,name,mode,subject,questions, *, imported=None):
+        m=tx.models
+        digest=self._content_hash(name,mode,subject,questions,imported)
+        current,action=self._publication_decision(tx,external_id,mode,digest)
+        if action=='REUSE':
             return current.bank_id
         if hasattr(m,'BankCatalog'):
             require_management_unlocked(tx)
@@ -146,7 +169,7 @@ class QuestionBankStore:
         metadata=dict(name=name,subject=subject,source_hash=digest,
                       description=imported.bank.description if imported else None,
                       default_time_seconds=duration_seconds(imported.bank.default_time_minutes) if imported else None)
-        if current is not None and not self._used(tx,current.bank_id):
+        if action=='REPLACE':
             bank_id=current.bank_id
             self._clear(tx,bank_id)
             tx.update(m.QuestionBank,bank_id,**metadata)
@@ -237,13 +260,39 @@ class QuestionBankStore:
     def import_truth(self,source):
         return self._import_loaded(load_truth_bank(source),'TRUTH')
 
-    def _import_loaded(self,loaded,mode):
+    def _prepare_import(self,loaded,mode):
         bank=loaded.bank
         if bank.bank_id.startswith('__builtin_'):
             raise ValueError('Reserved built-in bank identifier')
         # Persist only referenced assets; unused ZIP entries are not bank content.
         paths={p for q in bank.questions for p,_ in self._asset_roles(q,loaded.assets)}
         loaded=LoadedBank(bank,MappingProxyType({p:loaded.assets[p] for p in paths}))
+        if any(q.mode.upper()!=mode for q in bank.questions):
+            raise ValueError('Question mode mismatch')
+        return loaded
+
+    def preview_import(self,source,mode):
+        mode=_catalog_mode(mode)
+        loaded=self._prepare_import(load_truth_bank(source) if mode=='TRUTH' else load_bank(source),mode)
+        with self.database.transaction() as tx:
+            return self._plan_import(tx,loaded,mode)
+
+    def _plan_import(self,tx,loaded,mode):
+        self._require_catalog(tx)
+        bank=loaded.bank
+        digest=self._content_hash(bank.bank_name,mode,bank.subject,bank.questions,loaded)
+        current,action=self._publication_decision(tx,bank.bank_id,mode,digest)
+        catalog=tx.get(tx.models.BankCatalog,(bank.bank_id,mode))
+        version=current.bank_version if current else 1
+        if action=='NEW_VERSION':
+            version+=1
+        return BankImportPreview(loaded,mode,digest,action,
+            self._version_record(tx,current) if current else None,
+            version,bool(catalog.active) if catalog else True)
+
+    def _import_loaded(self,loaded,mode):
+        loaded=self._prepare_import(loaded,mode)
+        bank=loaded.bank
         with management_transaction(self.database) as tx:
             return self._seed(tx,bank.bank_id,bank.bank_name,mode,bank.subject,
                               bank.questions,imported=loaded)
