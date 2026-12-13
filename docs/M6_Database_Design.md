@@ -116,3 +116,6 @@ Normal closure explicitly rejects open rounds in the service layer in addition t
 
 ### M6.4.6 integrated verification
 Real temporary SQLite databases are closed and reopened with fresh engines and controllers. Integrated tests exercise imported Truth and Dare banks, asset round-trip, selection/evaluation attendance, scoring and leaderboard parity, override duration, pause/extension/expiration, Ghost completion, normal closure, and abandonment from spinning, running, paused and voting states. Integrity and foreign-key checks and terminal lifecycle audit are required. Tests do not implement resume or draft persistence; browser verification remains manual.
+
+### M6.4.6a read-only diagnostics
+Run `python -m database.diagnostics --watch` in a second terminal. Default output includes global integrity checks, recent sessions, selected session rounds, latest timer/drafts and leaderboard. Options: `--db PATH`, `--session-id N`, `--interval SECONDS`, and mutually exclusive `--sessions`, `--rounds`, `--timer`, `--leaderboard`, `--audit`. Each refresh opens SQLite in read-only/query-only mode, reads a consistent transaction and closes it before sleeping. Exit codes: 0 success, 1 audit failure, 2 database/argument error, 130 interrupted. Drafts are persisted values only, not live UI drafts. No schema or gameplay changes.
