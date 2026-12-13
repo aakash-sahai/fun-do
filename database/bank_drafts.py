@@ -1,6 +1,10 @@
 """Persistent working copies, independent of published question banks."""
 from dataclasses import dataclass
 import json
+import posixpath
+import re
+from engine.question_bank import asset_path
+from engine.question_bank_loader import IMAGE_EXT, MAX_FILE, MAX_TOTAL, MAX_ENTRIES
 from types import MappingProxyType
 from database.repository import RecordNotFound
 from datetime import datetime, timezone
@@ -124,7 +128,49 @@ def _question_payload(mode,changes,base=None):
             ('option_a','option_b','option_c','option_d','correct_answer','worked_solution',
              'solution_image','exemplar_file','time_seconds')):
         raise ValueError('Truth question contains Dare-only fields')
+    for key in ('prompt_image','solution_image','exemplar_file'):
+        if payload[key]:
+            asset_path(payload[key],'exemplars' if key=='exemplar_file' else 'images',
+                       {'.md'} if key=='exemplar_file' else IMAGE_EXT)
     return payload
+
+def _asset_path(mode,path):
+    if not isinstance(path,str) or any(ord(c)<32 or ord(c)==127 for c in path):
+        raise ValueError('Invalid asset path')
+    if path.startswith('images/'):
+        asset_path(path,'images',IMAGE_EXT)
+    elif mode=='DARE':
+        asset_path(path,'exemplars',{'.md'})
+    else:
+        raise ValueError('Truth drafts support images only')
+    return path
+
+def _markdown_links(path,content):
+    md=content.decode('utf-8')
+    links=re.findall(r'!\[[^\]\n]*\]\(([^)\n]+)\)',md)
+    if md.count('![')!=len(links) or re.search(r'<\s*img\b',md,re.I):
+        raise ValueError('Unsupported exemplar image syntax')
+    result=set()
+    for link in links:
+        if link.startswith('/') or any(c in link for c in '\\:%?#\x00'):
+            raise ValueError('Unsafe exemplar image link')
+        target=posixpath.normpath(posixpath.join(posixpath.dirname(path),link))
+        asset_path(target,'images',IMAGE_EXT)
+        result.add(target)
+    return result
+
+@dataclass(frozen=True)
+class DraftAssetRecord:
+    draft_id: int
+    relative_path: str
+    content: bytes
+
+    @property
+    def size_bytes(self):
+        return len(self.content)
+
+def _asset_record(row):
+    return DraftAssetRecord(row.draft_id,row.relative_path,bytes(row.content))
 
 def _encode_question(payload):
     return json.dumps(payload,ensure_ascii=False,sort_keys=True)
@@ -274,6 +320,61 @@ class DraftStore:
             tx.delete(tx.models.DraftQuestion,question_id)
             for key,old_position in sorted(following,key=lambda item:item[1]):
                 tx.update(tx.models.DraftQuestion,key,position=old_position-1)
+            return _record(_advance_revision(tx,draft))
+
+    def list_assets(self,draft_id):
+        with self.database.transaction() as tx:
+            _require_schema(tx)
+            draft=tx.require(tx.models.BankDraft,draft_id)
+            return tuple(_asset_record(a) for a in sorted(draft.assets,key=lambda a:a.relative_path))
+
+    def get_asset(self,draft_id,path):
+        with self.database.transaction() as tx:
+            _require_schema(tx)
+            return _asset_record(tx.require(tx.models.DraftAsset,(draft_id,path)))
+
+    def put_asset(self,draft_id,path,content,*,expected_revision,replace=False):
+        if type(replace) is not bool:
+            raise ValueError('Replace must be boolean')
+        with management_transaction(self.database) as tx:
+            draft=_editable_draft(tx,draft_id,expected_revision)
+            _asset_path(draft.mode,path)
+            if type(content) is not bytes or not content or len(content)>MAX_FILE:
+                raise ValueError('Asset must contain nonempty bytes within file size limit')
+            if path.startswith('exemplars/'):
+                _markdown_links(path,content)
+            assets=draft.assets
+            existing=next((a for a in assets if a.relative_path==path),None)
+            if any(a.relative_path!=path and a.relative_path.casefold()==path.casefold() for a in assets):
+                raise ValueError('Case-insensitive asset path collision')
+            if existing is not None and not replace:
+                raise ValueError('Asset exists; explicit replacement required')
+            if len(assets)+(existing is None)>MAX_ENTRIES-1 or sum(len(a.content) for a in assets if a.relative_path!=path)+len(content)>MAX_TOTAL:
+                raise ValueError('Draft exceeds asset size or entry limit')
+            model=tx.models.DraftAsset
+            if existing is None:
+                row=tx.add(model,draft_id=draft_id,relative_path=path,content=content)
+            else:
+                row=tx.update(model,(draft_id,path),content=content)
+            result=_asset_record(row)
+            return _record(_advance_revision(tx,draft)),result
+
+    def delete_asset(self,draft_id,path,*,expected_revision,confirmed=False):
+        if confirmed is not True:
+            raise ValueError('Explicit asset deletion confirmation required')
+        with management_transaction(self.database) as tx:
+            draft=_editable_draft(tx,draft_id,expected_revision)
+            _asset_path(draft.mode,path)
+            tx.require(tx.models.DraftAsset,(draft_id,path))
+            for q in draft.questions:
+                payload=json.loads(q.payload_json)
+                if path in (payload.get('prompt_image'),payload.get('solution_image'),payload.get('exemplar_file')):
+                    raise ValueError('Asset is referenced by a draft question')
+            for asset in draft.assets:
+                if asset.relative_path.startswith('exemplars/') and asset.relative_path!=path:
+                    if path in _markdown_links(asset.relative_path,asset.content):
+                        raise ValueError('Asset is referenced by a Markdown exemplar')
+            tx.delete(tx.models.DraftAsset,(draft_id,path))
             return _record(_advance_revision(tx,draft))
 
     def discard_draft(self,draft_id,*,expected_revision,confirmed=False):
