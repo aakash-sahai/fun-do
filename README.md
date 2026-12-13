@@ -1,6 +1,6 @@
-# Math Truth or Dare — v0.6.0 release candidate
+# Math Truth or Dare — v0.6.0
 
-See [M6 release notes](docs/M6_Release_Notes.md) and [database design history](docs/M6_Database_Design.md). Target release v0.6.0 (pending final acceptance).
+See [M6 release notes](docs/M6_Release_Notes.md) and [database design history](docs/M6_Database_Design.md). Release v0.6.0.
 Python 3.11 or 3.12 recommended. Run commands from the project root.
 
 ## Setup and launch

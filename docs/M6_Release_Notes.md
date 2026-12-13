@@ -1,6 +1,6 @@
-# M6 — v0.6.0 release candidate
+# M6 — v0.6.0
 
-Status: final release acceptance pending. Accepted gameplay baseline bea9c2a: 396 local tests, CI successful, 20 recovery browser checks.
+Status: release approved on 2026-12-13. Accepted release baseline 346338a: 399 local tests, CI successful, 20 recovery browser checks, standalone import and diagnostics smoke tests passed, documentation approved.
 
 ## Implemented
 - M6.1–M6.2: SQLite schema, constraints, ORM, transactional repository and explicit offline migration.
@@ -15,5 +15,5 @@ Follow README.md. Stop all database users before migration or standalone import.
 ## Known limitations
 Single process and loopback only; no admin authentication. Demo roster only at startup, unique display names required. Bank management, roster management and score correction UI deferred. SKIPPED recovery cannot distinguish abort from skip-scoring; neutral completion does not change history or scores. Running timer recovery uses UTC and caps remaining time at total on backwards clock changes. Question bank selection is per launch. No automatic retry of failed timer writes. UI sizing polish deferred.
 
-## Release gate
-Run full local regression and Python 3.11/3.12 CI, verify standalone import smoke test, then approve main merge and tag v0.6.0.
+## Release acceptance
+All functional acceptance gates passed. Final documentation commit and main branch CI must pass before publishing the annotated v0.6.0 tag.
