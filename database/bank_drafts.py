@@ -1,6 +1,7 @@
 """Persistent working copies, independent of published question banks."""
 from dataclasses import dataclass
 import json
+from datetime import datetime, timezone
 from database.management import management_transaction
 from database.question_banks import QuestionBankStore, _catalog_mode
 
@@ -48,6 +49,33 @@ def _check_revision(row,expected_revision):
         raise ValueError('Expected revision must be a nonnegative integer')
     if row.revision!=expected_revision:
         raise StaleDraftRevision('Draft revision changed; reload draft')
+
+def _editable_draft(tx,draft_id,expected_revision):
+    _require_schema(tx)
+    row=tx.require(tx.models.BankDraft,draft_id)
+    _check_revision(row,expected_revision)
+    return row
+
+def _advance_revision(tx,row,**values):
+    return tx.update(tx.models.BankDraft,row.draft_id,**values,
+        revision=row.revision+1,
+        updated_at=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f'))
+
+def _metadata_changes(row,changes):
+    allowed={'name','subject','description','format_version','default_time_seconds'}
+    if not changes or set(changes)-allowed:
+        raise ValueError('Supply editable metadata fields only')
+    for key,value in changes.items():
+        if key=='default_time_seconds':
+            if value is not None and (type(value) is not int or value<=0 or value>2**63-1):
+                raise ValueError('Default time must be positive integer seconds or None')
+            if row.mode=='TRUTH' and value is not None:
+                raise ValueError('Truth drafts cannot specify default time')
+        elif not isinstance(value,str) or '\x00' in value:
+            raise ValueError(f'{key} must be text without NUL characters')
+        elif key=='format_version' and value!='1.0':
+            raise ValueError('Unsupported format version')
+    return changes
 
 class DraftStore:
     def __init__(self,database):
@@ -110,11 +138,16 @@ class DraftStore:
                 tx.add(m.DraftAsset,draft_id=did,relative_path=path,content=content)
             return _record(tx.require(m.BankDraft,did))
 
+    def update_metadata(self,draft_id,*,expected_revision,**changes):
+        """Save a partial metadata update using the caller's last revision."""
+        with management_transaction(self.database) as tx:
+            row=_editable_draft(tx,draft_id,expected_revision)
+            values=_metadata_changes(row,changes)
+            return _record(_advance_revision(tx,row,**values))
+
     def discard_draft(self,draft_id,*,expected_revision,confirmed=False):
         if confirmed is not True:
             raise ValueError('Explicit discard confirmation required')
         with management_transaction(self.database) as tx:
-            _require_schema(tx)
-            row=tx.require(tx.models.BankDraft,draft_id)
-            _check_revision(row,expected_revision)
+            _editable_draft(tx,draft_id,expected_revision)
             tx.delete(tx.models.BankDraft,draft_id)
