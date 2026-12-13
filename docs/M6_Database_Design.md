@@ -67,3 +67,6 @@ The explicit database.initialize_v2 module creates v2 databases or migrates v1 w
 
 ## M6.2.5 infrastructure acceptance
 Integration tests use the real v2 initializer, ORM registry and repository on temporary files. They exercise engine disposal/reopen, voting drafts, score registration, audited void and adjustment, session closure, rollback of trigger side effects, migrated master data and legacy-session migration refusal. These are database integration tests, not controller restart recovery. Production startup and controller remain unchanged until later milestones. Acceptance requires full local regression and CI success.
+
+## M6.3.1 persistent settings
+Application startup initializes or validates v2 at --db (default DB_PATH). Existing v1 requires explicit offline migration; no automatic conversion. SettingsStore loads four controller settings and commits changes before publication. Repetition flags are persisted but not used by gameplay. Optional controller injection preserves in-memory unit tests. No other gameplay state is persisted yet. Use a separate --db path for acceptance testing.

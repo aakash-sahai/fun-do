@@ -10,11 +10,12 @@ from engine.randomizer import mode_labels
 DURATIONS = (3,4,5)
 
 class SessionController:
-    def __init__(self, randomizer, schedule, clock=monotonic):
+    def __init__(self, randomizer, schedule, clock=monotonic, *, settings_store=None):
         self.randomizer = randomizer
         self.schedule = schedule
         self.clock = clock
-        self.state = State()
+        self.settings_store = settings_store
+        self.state = State(**(settings_store.load() if settings_store is not None else {}))
         self._listeners = set()
 
     def subscribe(self, listener):
@@ -44,6 +45,8 @@ class SessionController:
         self._require(Phase.NO_SESSION, Phase.READY)
         mode_labels(n)
         if n != self.state.truth_sectors:
+            if self.settings_store is not None:
+                self.settings_store.save(truth_sectors=n)
             self._publish(truth_sectors=n)
 
     def configure_timers(self, truth_minutes, dare_minutes, override=False):
@@ -53,6 +56,8 @@ class SessionController:
         if truth is None or dare is None or type(override) is not bool:
             raise ValueError("Both durations and a boolean override are required")
         if (truth, dare, override) != (self.state.truth_duration, self.state.dare_duration, self.state.override_dare_duration):
+            if self.settings_store is not None:
+                self.settings_store.save(truth_seconds=truth, dare_seconds=dare, override_dare=int(override))
             self._publish(truth_duration=truth, dare_duration=dare, override_dare_duration=override)
 
     def response_duration(self, selection):
