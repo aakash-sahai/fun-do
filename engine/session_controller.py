@@ -1,6 +1,7 @@
 """In-memory authoritative state; schedule and commands run on server IOLoop."""
 from dataclasses import replace
 from time import monotonic
+from datetime import datetime, timezone, timedelta
 from engine.timer import Countdown
 from engine.question_bank import duration_seconds
 from engine.scoring import normalized_score
@@ -9,11 +10,15 @@ from engine.randomizer import mode_labels
 
 DURATIONS = (3,4,5)
 
+def utc_now():
+    return datetime.now(timezone.utc)
+
 class SessionController:
-    def __init__(self, randomizer, schedule, clock=monotonic, *, settings_store=None, session_store=None):
+    def __init__(self, randomizer, schedule, clock=monotonic, *, settings_store=None, session_store=None, wall_clock=utc_now):
         self.randomizer = randomizer
         self.schedule = schedule
         self.clock = clock
+        self.wall_clock = wall_clock
         self.settings_store = settings_store
         self.session_store = session_store
         self.session_id = None
@@ -145,14 +150,24 @@ class SessionController:
     def _reveal(self, number, selection):
         if self.state.phase == Phase.SPINNING and self.state.round_number == number and self.state.selection is selection:
             duration = self.response_duration(selection)
-            if self.session_store is not None:
-                from datetime import datetime, timezone
-                self.session_store.transition_round(self.round_id,'RESPONDING',revealed_at=datetime.now(timezone.utc).isoformat())
+            timer = Countdown(duration, self.clock()+duration)
+            self._persist_timer(timer, reveal=True)
             if not self.repeat_questions:
                 self.randomizer.mark_revealed(selection)
-            self._set_timer(Countdown(duration, self.clock()+duration), phase=Phase.QUESTION_REVEALED, student_revealed=True)
+            self._set_timer(timer, phase=Phase.QUESTION_REVEALED, student_revealed=True, persisted=True)
 
-    def _set_timer(self, timer, **changes):
+    def _persist_timer(self, timer, *, reveal=False):
+        if self.session_store is None:
+            return
+        now = self.wall_clock()
+        remaining = timer.remaining(self.clock())
+        deadline = None if timer.paused else (now+timedelta(seconds=remaining)).isoformat()
+        self.session_store.save_timer(self.round_id, timer.total, deadline,
+            remaining if timer.paused else None, revealed_at=now.isoformat() if reveal else None)
+
+    def _set_timer(self, timer, *, persisted=False, **changes):
+        if not persisted:
+            self._persist_timer(timer)
         self._publish(timer=timer, **changes)
         if timer.deadline is not None:
             self.schedule(max(0, timer.deadline-self.clock()), lambda: self._expire(timer))

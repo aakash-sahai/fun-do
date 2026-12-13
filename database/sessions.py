@@ -129,7 +129,25 @@ class SessionStore:
 
     def transition_round(self,round_id,phase,**values):
         with self.database.transaction() as tx:
+            if phase in ('VOTING','SKIPPED','GHOST_COMPLETE'):
+                values.update(timer_deadline_utc=None,paused_remaining_seconds=None)
             tx.update(tx.models.GameRound,round_id,phase=phase,**values)
+
+    def save_timer(self,round_id,total,deadline,paused,*,revealed_at=None):
+        with self.database.transaction() as tx:
+            m=tx.models
+            row=tx.require(m.GameRound,round_id)
+            session=tx.require(m.GameSession,row.session_id)
+            expected='SPINNING' if revealed_at is not None else 'RESPONDING'
+            if session.status!='ACTIVE' or row.phase!=expected:
+                raise RuntimeError('Round is not in the expected timer phase')
+            if (deadline is None)==(paused is None):
+                raise ValueError('Exactly one timer representation is required')
+            values=dict(timer_total_seconds=total,timer_deadline_utc=deadline,
+                        paused_remaining_seconds=paused)
+            if revealed_at is not None:
+                values.update(phase='RESPONDING',revealed_at=revealed_at)
+            tx.update(m.GameRound,round_id,**values)
 
     def score_round(self,round_id,state,counts,delta):
         with self.database.transaction() as tx:

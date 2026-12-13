@@ -263,3 +263,100 @@ def test_imported_dare_round_decimal_duration(setup):
         assert r.effective_seconds==75 and r.timer_source=='QUESTION'
     c.abort()
     c.end()
+
+def timed_controller(db,data):
+    from datetime import datetime, timezone, timedelta
+    now=[0.0]
+    callbacks=[]
+    epoch=datetime(2026,12,13,tzinfo=timezone.utc)
+    c=SessionController(data.randomizer,lambda delay,fn:callbacks.append(fn),
+        clock=lambda:now[0],wall_clock=lambda:epoch+timedelta(seconds=now[0]),
+        session_store=SessionStore(db,data))
+    c.start('APPC','2')
+    c.configure(8)
+    c.spin()
+    return c,now,callbacks,epoch
+
+def timer_row(db,key):
+    with db.transaction() as tx:
+        r=tx.require(tx.models.GameRound,key)
+        return (r.phase,r.timer_total_seconds,r.timer_deadline_utc,
+                r.paused_remaining_seconds,r.revealed_at)
+
+def test_timer_persistent_lifecycle(setup):
+    from datetime import timedelta
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    key=c.round_id
+    assert timer_row(db,key)==('SPINNING',60,None,None,None)
+    now[0]=5
+    callbacks[1]()
+    revealed=(epoch+timedelta(seconds=5)).isoformat()
+    deadline=lambda n:(epoch+timedelta(seconds=n)).isoformat()
+    assert timer_row(db,key)==('RESPONDING',60,deadline(65),None,revealed)
+    now[0]=15.5
+    c.pause_timer()
+    assert timer_row(db,key)==('RESPONDING',60,None,49.5,revealed)
+    c.extend_timer()
+    assert timer_row(db,key)==('RESPONDING',90,None,79.5,revealed)
+    now[0]=30
+    c.resume_timer()
+    assert timer_row(db,key)==('RESPONDING',90,deadline(109.5),None,revealed)
+    c.extend_timer()
+    assert timer_row(db,key)==('RESPONDING',120,deadline(139.5),None,revealed)
+    now[0]=139.5
+    callbacks[-1]()
+    assert c.state.phase==Phase.VOTING
+    assert timer_row(db,key)==('VOTING',120,None,None,revealed)
+    c.skip_scoring()
+    c.end()
+
+@pytest.mark.parametrize('paused',[False,True])
+def test_abort_clears_persistent_timer(setup,paused):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    if paused:
+        c.pause_timer()
+    c.abort()
+    assert timer_row(db,c.round_id)[:4]==('SKIPPED',60,None,None)
+    c.end()
+
+def test_timer_commit_before_publish(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    observed=[]
+    c.subscribe(lambda state:observed.append(timer_row(db,c.round_id)))
+    callbacks[1]()
+    assert observed[-1][0]=='RESPONDING' and observed[-1][2]
+    c.pause_timer()
+    assert observed[-1][2] is None and observed[-1][3]==60
+
+def test_timer_failure_preserves_state(setup):
+    from sqlalchemy import text
+    from database.repository import ConstraintViolation
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    old=c.state
+    row=timer_row(db,c.round_id)
+    count=len(callbacks)
+    with db.engine.begin() as conn:
+        conn.execute(text("CREATE TRIGGER fail_timer BEFORE UPDATE OF paused_remaining_seconds ON game_rounds BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+    with pytest.raises(ConstraintViolation):
+        c.pause_timer()
+    assert c.state is old and timer_row(db,c.round_id)==row
+    assert len(callbacks)==count
+
+def test_stale_timer_callback_does_not_write(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    old_callback=callbacks[-1]
+    c.pause_timer()
+    c.resume_timer()
+    row=timer_row(db,c.round_id)
+    now[0]=100
+    old_callback()
+    assert timer_row(db,c.round_id)==row
+    assert c.state.phase==Phase.QUESTION_REVEALED
