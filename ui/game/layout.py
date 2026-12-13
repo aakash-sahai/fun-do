@@ -43,7 +43,7 @@ def build_game(controller):
         update_header(header_context, state)
         if wheels[1].labels != tuple(mode_labels(state.truth_sectors)):
             wheels[1].set_labels(mode_labels(state.truth_sectors))
-        labels = state.wheel_labels if state.phase != Phase.NO_SESSION else r.students
+        labels = state.wheel_labels if state.phase != Phase.NO_SESSION else controller.randomizer.students
         if wheels[0].labels != labels:
             wheels[0].set_labels(labels)
         question.clear()

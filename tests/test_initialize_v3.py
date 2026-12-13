@@ -633,3 +633,50 @@ def test_recover_repetition_history(tmp_path):
         assert restored.state.selection.question.code==c.randomizer.select(c.state.truth_sectors,present=c.state.present,repeat_questions=False).question.code
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('phase',['READY','SPINNING','RESPONDING','VOTING','ROUND_COMPLETE'])
+def test_resume_session_dispatch(tmp_path,phase):
+    path=initialize_v3(tmp_path/'game.db')
+    engine,db,c=start(path)
+    try:
+        c.configure(8)
+        if phase!='READY':
+            c.spin()
+        if phase in ('RESPONDING','VOTING','ROUND_COMPLETE'):
+            c._reveal(c.state.round_number,c.state.selection)
+        if phase in ('VOTING','ROUND_COMPLETE'):
+            c.end_response()
+        if phase=='ROUND_COMPLETE':
+            c.complete_votes(1,0,0)
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:None,session_store=SessionStore(db,data))
+        assert restored.recovery_status().phase==phase
+        restored.resume_session(c.session_id)
+        expected='QUESTION_REVEALED' if phase in ('SPINNING','RESPONDING') else phase
+        assert restored.state.phase.value==expected
+        assert restored.recovery_status() is None
+        with pytest.raises(RuntimeError):
+            restored.resume_session(c.session_id)
+    finally:
+        engine.dispose()
+
+def test_resume_legacy_rejected(tmp_path):
+    path=initialize_v2(tmp_path/'game.db')
+    engine,db,c=start(path)
+    sid=c.session_id
+    engine.dispose()
+    initialize_v3(path,migrate=True)
+    engine=make_engine(path)
+    try:
+        db=Database(engine)
+        data=load_startup(db)
+        restored=SessionController(data.randomizer,lambda *args:None,session_store=SessionStore(db,data))
+        assert restored.recovery_status().phase=='LEGACY'
+        with pytest.raises(RuntimeError,match='abandonment only'):
+            restored.resume_session(sid)
+        assert restored.unfinished_session[0]==sid
+        restored.abandon_previous(sid,confirmed=True)
+        assert restored.recovery_status() is None
+    finally:
+        engine.dispose()

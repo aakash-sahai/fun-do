@@ -158,3 +158,6 @@ Active-session configuration writes update runtime and global settings in one tr
 
 ### M6.6.8 — Completed rounds and repetition
 `recover_completed(session_id)` restores unacknowledged terminal rounds without writes. SCORED restores registered counts and delta; VOID excludes voided score and counts; GHOST_COMPLETE restores finished timer. SKIPPED uses neutral completion with no selection because the schema does not distinguish abort from skip-scoring. All recovery paths validate historical selections and replay revealed questions in chronological order when repetition is disabled, using existing pool exhaustion semantics. An interrupted spin consumes its question only upon successful recovery reveal.
+
+### M6.6.9 — Administrator recovery
+The administrator panel displays read-only recovery status and exposes explicit Resume Session dispatch for all supported phases. Legacy sessions remain abandonment-only. Attendance options follow the active controller roster, and the projected game uses the current roster when no session is active. Existing question rendering resolves assets from the active historical bank context.

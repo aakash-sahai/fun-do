@@ -57,6 +57,25 @@ class SessionController:
         self.unfinished_session = None
         self._publish()
 
+    def recovery_status(self):
+        """Read-only status for the administrator recovery panel."""
+        if self.state.phase!=Phase.NO_SESSION or self.unfinished_session is None:
+            return None
+        from database.recovery import read_snapshot
+        snapshot=read_snapshot(self.session_store.database.engine.url.database)
+        if snapshot is None or snapshot.session['session_id']!=self.unfinished_session[0]:
+            raise RuntimeError('Unfinished session changed; restart application')
+        return snapshot
+
+    def resume_session(self, session_id):
+        self._require(Phase.NO_SESSION)
+        snapshot=self.recovery_status()
+        if snapshot is None or snapshot.session['session_id']!=session_id:
+            raise RuntimeError('No matching unfinished session')
+        if snapshot.phase=='LEGACY':
+            raise RuntimeError('Legacy session supports abandonment only')
+        return self._recover(session_id,snapshot.phase)
+
     def recover_ready(self, session_id):
         return self._recover(session_id, 'READY')
 

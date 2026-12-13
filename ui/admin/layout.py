@@ -49,6 +49,9 @@ def build_admin(controller):
     recovery_message = pn.pane.Str('')
     confirm_abandon = pn.widgets.Checkbox(name='I confirm that the previous session should be abandoned')
     recovery_id = None
+    recovery_status = pn.pane.Str('')
+    resume_session = button('RESUME SESSION',lambda:controller.resume_session(recovery_id))
+    resume_session.disabled = True
     abandon = button('ABANDON PREVIOUS SESSION',
                      lambda: controller.abandon_previous(recovery_id, confirmed=confirm_abandon.value))
     abandon.button_type = 'danger'
@@ -56,7 +59,7 @@ def build_admin(controller):
     confirm_abandon.param.watch(lambda event: setattr(abandon,'disabled',not event.new),'value')
     recovery = pn.Column(pn.pane.Markdown('## Unfinished session detected'),
                          recovery_message,
-                         pn.pane.Str('Resume is not available yet. Abandonment preserves stored records but cannot recover in-memory gameplay.'),
+                         recovery_status,resume_session,
                          confirm_abandon,abandon,visible=False)
     header, header_context = build_header(name, period, start)
     spin = button('Spin',controller.spin)
@@ -139,6 +142,16 @@ def build_admin(controller):
                 recovery_id = key
                 recovery_message.object = f'Session {key}: {class_label} — Period {period_label}; started {started}'
                 start.disabled = True
+                resume_session.disabled = True
+                try:
+                    snapshot=controller.recovery_status()
+                    if snapshot.phase=='LEGACY':
+                        recovery_status.object='Legacy session: abandonment only.'
+                    else:
+                        recovery_status.object=f'Saved phase: {snapshot.phase} | Rounds: {len(snapshot.rounds)}. Resume or confirm abandonment.'
+                        resume_session.disabled=False
+                except (RuntimeError,ValueError,OSError) as exc:
+                    recovery_status.object=f'Recovery unavailable: {exc}'
             else:
                 recovery_id = None
                 confirm_abandon.value = False
@@ -151,6 +164,7 @@ def build_admin(controller):
             odds.value = state.truth_sectors
             probability.object = f'Truth: {state.truth_sectors/8:.1%} | Dare: {(8-state.truth_sectors)/8:.1%}'
             attendance.disabled = all_present.disabled = all_absent.disabled = p == Phase.NO_SESSION
+            attendance.options = list(controller.randomizer.students)
             attendance.value = list(state.present)
             attendance_status.object = f"Present: {len(state.present)} | Absent: {len(state.scores)-len(state.present)}"
             spin.disabled = p != Phase.READY or not state.present
