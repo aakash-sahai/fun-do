@@ -148,7 +148,7 @@ def main(argv=None):
 def restore_selection(data, row):
     """Validate every serialized question field against the historical bank."""
     from dataclasses import asdict
-    from decimal import Decimal
+    from fractions import Fraction
     from engine.randomizer import Selection
     from database.sessions import _snapshot_default
     mode=row['mode'].title()
@@ -160,8 +160,8 @@ def restore_selection(data, row):
     # Decimal minute strings and numeric minutes represent the same duration.
     if expected.get('time_minutes') is not None and saved.get('time_minutes') is not None:
         try:
-            require(Decimal(str(expected['time_minutes']))==Decimal(str(saved['time_minutes'])),'Question duration mismatch')
-        except ArithmeticError as exc:
+            require(Fraction(str(expected['time_minutes']))==Fraction(str(saved['time_minutes'])),'Question duration mismatch')
+        except (ArithmeticError,ValueError) as exc:
             raise RecoveryError('Invalid question duration') from exc
         expected['time_minutes']=saved['time_minutes']
     require(expected==saved,'Full question snapshot mismatch')

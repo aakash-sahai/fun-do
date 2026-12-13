@@ -4,10 +4,11 @@ from datetime import datetime, timezone
 from dataclasses import asdict
 import json
 from decimal import Decimal
+from fractions import Fraction
 
 
 def _snapshot_default(value):
-    if isinstance(value, Decimal):
+    if isinstance(value, (Decimal,Fraction)):
         return str(value)
     raise TypeError(f'Unsupported question snapshot value: {type(value).__name__}')
 

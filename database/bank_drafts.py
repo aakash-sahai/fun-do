@@ -1,6 +1,7 @@
 """Persistent working copies, independent of published question banks."""
 from dataclasses import dataclass
 import json
+import secrets
 import posixpath
 import re
 from engine.question_bank import asset_path
@@ -202,7 +203,7 @@ class DraftStore:
             if rows:
                 return _record(rows[0])
             catalog=tx.get(m.BankCatalog,(external_id,mode))
-            values=dict(external_bank_id=external_id,mode=mode)
+            values=dict(draft_id=secrets.randbelow(2**63-1)+1,external_bank_id=external_id,mode=mode)
             if catalog is None:
                 return _record(tx.add(m.BankDraft,**values))
             if not catalog.versions:
@@ -383,6 +384,15 @@ class DraftStore:
         with self.database.transaction() as tx:
             _require_schema(tx)
             return validate_row(tx.require(tx.models.BankDraft,draft_id))
+
+    def preview_publication(self,draft_id,*,expected_revision):
+        from database.draft_publication import plan
+        with self.database.transaction() as tx:
+            return plan(self.database,tx,_editable_draft(tx,draft_id,expected_revision))
+
+    def publish_draft(self,preview,*,confirmed=False):
+        from database.draft_publication import publish
+        return publish(self.database,preview,confirmed=confirmed)
 
     def discard_draft(self,draft_id,*,expected_revision,confirmed=False):
         if confirmed is not True:

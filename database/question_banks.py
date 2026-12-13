@@ -11,7 +11,8 @@ from types import MappingProxyType
 from engine.question_bank_loader import load_bank, LoadedBank, _validate_assets
 from engine.question_bank import QuestionBank, TruthBank, TruthQuestion
 from engine.truth_bank_loader import load_truth_bank
-from engine.question_bank import Question, DareQuestion, duration_seconds
+from engine.question_bank import Question, DareQuestion, duration_seconds, minutes_from_seconds
+from fractions import Fraction
 from engine.demo_data import TRUTH, DEMO_DARE_BANK
 
 @dataclass(frozen=True)
@@ -145,8 +146,21 @@ class QuestionBankStore:
 
     @staticmethod
     def _content_hash(name,mode,subject,questions,imported=None):
+        def encode_minutes(value):
+            if isinstance(value,(Decimal,Fraction)):
+                seconds=duration_seconds(value)
+                if seconds%60==0:
+                    return seconds//60
+                candidate=float(value)
+                try:
+                    if duration_seconds(candidate)==seconds:
+                        return candidate
+                except ValueError:
+                    pass
+                return {'exact_seconds':seconds}
+            raise TypeError('Unsupported bank content value')
         payload=json.dumps([name,mode,subject,[asdict(q) for q in questions]],
-                           sort_keys=True,ensure_ascii=False)
+                           sort_keys=True,ensure_ascii=False,default=encode_minutes)
         if imported is not None:
             payload=json.dumps([payload, imported.bank.description, imported.bank.format_version,
                 duration_seconds(imported.bank.default_time_minutes),
@@ -368,7 +382,7 @@ class QuestionBankStore:
                     correct_answer=q.correct_answer,worked_solution=q.worked_solution or '',
                     prompt_image=roles.get('PROMPT_IMAGE'),solution_image=roles.get('SOLUTION_IMAGE'),
                     exemplar_file=roles.get('EXEMPLAR'),
-                    time_minutes=Decimal(q.time_seconds)/60 if q.time_seconds is not None else None)
+                    time_minutes=minutes_from_seconds(q.time_seconds))
                 _validate_assets(question,assets)
                 result.append(question)
         return tuple(result),assets
@@ -387,5 +401,5 @@ class QuestionBankStore:
                     description=bank.description or '',format_version=bank.format_version,subject=bank.subject),MappingProxyType(assets))
             domain=QuestionBank(bank.external_bank_id,bank.name,bank.subject,questions,
                 description=bank.description or '',format_version=bank.format_version,
-                default_time_minutes=Decimal(bank.default_time_seconds)/60 if bank.default_time_seconds is not None else None)
+                default_time_minutes=minutes_from_seconds(bank.default_time_seconds))
             return LoadedBank(domain,MappingProxyType(assets))

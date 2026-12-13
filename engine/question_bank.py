@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 
 def required(value, name):
@@ -24,6 +25,11 @@ def asset_path(value, folder, extensions):
 def duration_seconds(value):
     if value is None:
         return None
+    if isinstance(value, Fraction):
+        seconds=value*60
+        if seconds<=0 or seconds.denominator!=1:
+            raise ValueError('Duration must be positive whole seconds')
+        return seconds.numerator
     if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         raise ValueError('Duration must be numeric minutes')
     try:
@@ -33,6 +39,19 @@ def duration_seconds(value):
         return int(seconds)
     except InvalidOperation as exc:
         raise ValueError('Invalid duration') from exc
+
+
+def minutes_from_seconds(seconds):
+    """Retain exact seconds even for nonterminating decimal minutes."""
+    if seconds is None:
+        return None
+    value=Decimal(seconds)/60
+    try:
+        if duration_seconds(value)==seconds:
+            return value
+    except ValueError:
+        pass
+    return Fraction(seconds,60)
 
 
 @dataclass(frozen=True)
