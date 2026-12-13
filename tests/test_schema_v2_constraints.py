@@ -97,3 +97,13 @@ def test_duplicate_code(db):
 def test_foreign_key(db):
     with pytest.raises(sqlite3.IntegrityError):
         db.execute('INSERT INTO class_enrollments(class_id,student_id) VALUES(1,999)')
+
+@pytest.mark.parametrize('table,column', [('question_banks','default_time_seconds'),('questions','time_seconds')])
+def test_optional_duration(db,table,column):
+    key = 'bank_id' if table == 'question_banks' else 'question_id'
+    for value in (None,90):
+        db.execute(f'UPDATE {table} SET {column}=? WHERE {key}=2',(value,))
+        assert db.execute(f'SELECT {column} FROM {table} WHERE {key}=2').fetchone()==(value,)
+    for value in (0,-1,1.5,'invalid'):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(f'UPDATE {table} SET {column}=? WHERE {key}=2',(value,))

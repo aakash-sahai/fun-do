@@ -20,7 +20,7 @@ CREATE TABLE question_banks (
  bank_id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK(trim(name)<>''),
  mode TEXT NOT NULL CHECK(mode IN ('TRUTH','DARE')), description TEXT, external_bank_id TEXT NOT NULL, subject TEXT NOT NULL, format_version TEXT NOT NULL DEFAULT '1.0',
  bank_version INTEGER NOT NULL DEFAULT 1 CHECK(bank_version>0), source_hash TEXT, imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- default_time_seconds INTEGER CHECK(default_time_seconds>0 AND typeof(default_time_seconds)='integer'), 
+ default_time_seconds INTEGER CHECK(default_time_seconds IS NULL OR (default_time_seconds>0 AND typeof(default_time_seconds)='integer')), 
  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), UNIQUE(bank_id,mode), UNIQUE(external_bank_id,mode,bank_version)
 );
 CREATE TABLE questions (
@@ -28,7 +28,7 @@ CREATE TABLE questions (
  question_type TEXT NOT NULL, prompt TEXT NOT NULL CHECK(trim(prompt)<>''), topic TEXT,
  correct_answer TEXT, worked_solution TEXT, hint TEXT, learning_objective TEXT, difficulty TEXT,
  calculator_allowed INTEGER CHECK(calculator_allowed IN (0,1)),
- time_seconds INTEGER CHECK(time_seconds>0 AND typeof(time_seconds)='integer'), active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+ time_seconds INTEGER CHECK(time_seconds IS NULL OR (time_seconds>0 AND typeof(time_seconds)='integer')), active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
  CHECK((mode='TRUTH' AND question_type='VERBAL' AND time_seconds IS NULL) OR (mode='DARE' AND question_type IN ('MCQ','FRQ'))),
  UNIQUE(question_id,mode)
 );
