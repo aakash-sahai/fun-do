@@ -58,8 +58,9 @@ def build_models(engine):
     write explicit foreign keys and control flush ordering around SQL triggers.
     """
     with engine.connect() as conn:
-        if conn.exec_driver_sql('PRAGMA user_version').scalar_one() != 2:
-            raise RuntimeError('ORM requires schema version 2')
+        version = conn.exec_driver_sql('PRAGMA user_version').scalar_one()
+        if version not in (2,3):
+            raise RuntimeError('ORM requires schema version 2 or 3')
     metadata = MetaData()
     metadata.reflect(bind=engine)
     Table('leaderboard', metadata,
@@ -78,6 +79,8 @@ def build_models(engine):
         'RoundAttendance':'round_attendance', 'RoundVote':'round_votes',
         'ScoreAdjustment':'score_adjustments', 'LeaderboardEntry':'leaderboard',
     }
+    if version == 3:
+        names['SessionRuntime'] = 'session_runtime'
     from types import SimpleNamespace
     classes = {name:type(name,(Base,),{'__table__':metadata.tables[table], '__module__':__name__})
                for name,table in names.items()}

@@ -134,3 +134,6 @@ Existing controller phase guards and database round lifecycle/primary key reject
 
 ### M6.5.5 end-to-end scoring verification
 A consolidated real SQLite lifecycle test covers Truth +63 with changed attendance, draft retention after injected registration failure, retry and duplicate rejection, Dare -25 and registered zero with partial participation, teacher neutral Truth +50, Ghost completion, absent selected student rejection and skip, leaderboard parity and diagnostics audit throughout, reopen and new session isolation. No production changes. The deferred M6.5.2 Truth +63 browser check remains required for final acceptance.
+
+### M6.6.1 — Schema v3 foundation
+Explicit offline `python -m database.initialize_v3 --migrate` creates a `.v2.bak` backup and upgrades a temporary copy before atomic replacement. Fresh v3 uses v2 DDL plus `schema_v3_extension.sql`. New sessions receive a runtime row via an INSERT trigger. Migrated sessions intentionally have no runtime row (historical configuration and acknowledgement are unknown); legacy active sessions remain abandonment-only. ORM and diagnostics retain v2 compatibility for regression and historical inspection. Application startup requires v3. Runtime updates and recovery are subsequent increments.

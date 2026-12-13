@@ -56,8 +56,8 @@ def report(path, *, section='all', session_id=None):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True, timeout=2)) as conn:
         conn.execute('PRAGMA query_only=ON')
         conn.execute('BEGIN')
-        if conn.execute('PRAGMA user_version').fetchone()[0] != 2:
-            raise ValueError('Diagnostics require schema version 2')
+        if conn.execute('PRAGMA user_version').fetchone()[0] not in (2,3):
+            raise ValueError('Diagnostics require schema version 2 or 3')
         lines = ['Math Truth or Dare | Database diagnostics', str(path),
                  datetime.now(timezone.utc).isoformat(timespec='seconds')]
         ok = True
