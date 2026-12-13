@@ -58,6 +58,9 @@ def build_admin(controller):
     confirm_abandon = pn.widgets.Checkbox(name='I confirm that the previous session should be abandoned')
     recovery_id = None
     recovery_status = pn.pane.Str('')
+    recovery_banks = pn.pane.Str('', styles={'white-space':'pre-wrap'})
+    active_context = pn.pane.Str('', visible=False, styles={'white-space':'pre-wrap','color':'white'})
+    from ui.admin.session_context import session_bank_labels
     resume_session = button('RESUME SESSION',lambda:controller.resume_session(recovery_id))
     resume_session.disabled = True
     abandon = button('ABANDON PREVIOUS SESSION',
@@ -67,9 +70,9 @@ def build_admin(controller):
     confirm_abandon.param.watch(lambda event: setattr(abandon,'disabled',not event.new),'value')
     recovery = pn.Column(pn.pane.Markdown('## Unfinished session detected'),
                          recovery_message,
-                         recovery_status,resume_session,
+                         recovery_banks,recovery_status,resume_session,
                          confirm_abandon,abandon,visible=False)
-    header, header_context = build_header(start) if setup is not None else build_header(name, period, start)
+    header, header_context = build_header(active_context, start) if setup is not None else build_header(name, period, start)
     spin = button('Spin',controller.spin)
     complete = pn.widgets.Button(name='Submit votes',button_type='primary',disabled=True)
     skip = pn.widgets.Button(name='Skip scoring',button_type='primary',disabled=True)
@@ -157,8 +160,12 @@ def build_admin(controller):
                 recovery_message.object = f'Session {key}: {class_label} — Period {period_label}; started {started}'
                 start.disabled = True
                 resume_session.disabled = True
+                recovery_banks.object = ''
                 try:
                     snapshot=controller.recovery_status()
+                    if setup is not None:
+                        recovery_banks.object=session_bank_labels(controller.session_store.database,
+                            snapshot.session['truth_bank_id'],snapshot.session['dare_bank_id'])
                     if snapshot.phase=='LEGACY':
                         recovery_status.object='Legacy session: abandonment only.'
                     else:
@@ -170,6 +177,13 @@ def build_admin(controller):
                 recovery_id = None
                 confirm_abandon.value = False
             update_header(header_context, state)
+            if setup is not None:
+                active_context.visible = p != Phase.NO_SESSION
+                active_context.object = ''
+                if active_context.visible:
+                    data=controller.session_store.master_data
+                    active_context.object = f'{state.class_name} | Period {state.period}\\n' + session_bank_labels(
+                        controller.session_store.database,data.truth_id,data.dare_id)
             if p != Phase.NO_SESSION:
                 name.value,period.value = state.class_name,state.period
             repeat.disabled = p != Phase.NO_SESSION
