@@ -648,3 +648,73 @@ def test_registration_commit_before_publish(setup):
     c.subscribe(inspect)
     c.submit_draft()
     assert observed==[('SCORED',100,len(data.student_ids),dict(c.state.scores))]
+
+
+def test_authoritative_leaderboard_includes_adjustments(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    selected=c.state.selection.student
+    other=next(s for s in c.state.present if s!=selected)
+    ids=dict(zip(data.randomizer.students,data.student_ids))
+    with db.transaction() as tx:
+        for name,delta in [(selected,-30),(other,25)]:
+            tx.add(tx.models.ScoreAdjustment,session_id=c.session_id,
+                   student_id=ids[name],delta=delta,reason='Test adjustment')
+    c.complete_votes(1,0,0)
+    expected={s:0 for s in data.randomizer.students}
+    expected.update({selected:70,other:25})
+    assert dict(c.state.scores)==expected
+    assert c.state.scores==c.session_store.leaderboard(c.session_id)
+    assert tuple(s for s,_ in c.state.scores)==data.randomizer.students
+
+
+def test_authoritative_leaderboard_ignores_stale_memory(setup):
+    from dataclasses import replace
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.state=replace(c.state,scores=tuple((s,999) for s in data.randomizer.students))
+    c.complete_votes(1,0,0)
+    assert dict(c.state.scores)=={s:100 if s==c.state.selection.student else 0
+                                  for s in data.randomizer.students}
+
+
+def test_leaderboard_read_failure_rolls_back_registration(setup,monkeypatch):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,1)
+    old=c.state
+    def fail(*args):
+        raise RuntimeError('Leaderboard read failed')
+    with monkeypatch.context() as patch:
+        patch.setattr(c.session_store,'_leaderboard',fail)
+        with pytest.raises(RuntimeError,match='Leaderboard read failed'):
+            c.submit_draft()
+    assert c.state is old and draft_row(db,c.round_id)==(1,0,0)
+    with db.transaction() as tx:
+        m=tx.models
+        assert tx.get(m.RoundVote,c.round_id) is None
+        assert tx.require(m.GameRound,c.round_id).phase=='VOTING'
+        assert not tx.list(m.RoundAttendance,filters={'round_id':c.round_id,'stage':'EVALUATION'})
+    c.submit_draft()
+    assert c.state.scores==c.session_store.leaderboard(c.session_id)
+
+
+def test_leaderboard_session_isolation(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.complete_votes(1,0,0)
+    first=c.session_id
+    scores=c.state.scores
+    c.end()
+    c.start('APPC','3')
+    assert c.state.scores==c.session_store.leaderboard(c.session_id)
+    assert all(v==0 for _,v in c.state.scores)
+    assert c.session_store.leaderboard(first)==scores

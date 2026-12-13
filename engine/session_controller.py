@@ -1,4 +1,4 @@
-"""In-memory authoritative state; schedule and commands run on server IOLoop."""
+"""Live session state; persistent scores derive from the database. Commands run on server IOLoop."""
 from dataclasses import replace
 from time import monotonic
 from datetime import datetime, timezone, timedelta
@@ -249,9 +249,11 @@ class SessionController:
         delta = self.preview_votes(up, neutral, down)
         student = self.state.selection.student
         if self.session_store is not None:
-            self.session_store.score_round(self.round_id,self.state,(up,neutral,down),delta)
+            scores = self.session_store.score_round(self.round_id,self.state,(up,neutral,down),delta)
+        else:
+            scores = tuple((s,v+delta if s==student else v) for s,v in self.state.scores)
         self._publish(phase=Phase.ROUND_COMPLETE, timer=None, round_score=delta,
-                      round_votes=(up, neutral, down), draft_votes=(0,0,0), scores=tuple((s,v+delta if s==student else v) for s,v in self.state.scores))
+                      round_votes=(up, neutral, down), draft_votes=(0,0,0), scores=scores)
 
     def skip_scoring(self):
         self._require(Phase.VOTING)

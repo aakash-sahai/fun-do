@@ -206,3 +206,19 @@ class SessionStore:
                 evaluation_source='TEACHER' if state.teacher_evaluation else 'CLASS',
                 eligible_voters=state.eligible_voters,up_count=counts[0],
                 neutral_count=counts[1],down_count=counts[2],score_delta=delta)
+
+            return self._leaderboard(tx,session.session_id)
+
+    def _leaderboard(self,tx,session_id):
+        m=tx.models
+        rows=tx.list(m.LeaderboardEntry,filters={'session_id':session_id},
+                     order_by=(m.LeaderboardEntry.student_id,))
+        scores=tuple((r.display_name,r.total_score) for r in rows)
+        if tuple(name for name,_ in scores)!=self.master_data.randomizer.students:
+            raise RuntimeError('Leaderboard roster mismatch')
+        return scores
+
+    def leaderboard(self,session_id):
+        with self.database.transaction() as tx:
+            tx.require(tx.models.GameSession,session_id)
+            return self._leaderboard(tx,session_id)
