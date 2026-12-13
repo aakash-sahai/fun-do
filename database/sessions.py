@@ -23,8 +23,8 @@ class SessionStore:
         self.database=database
         self.master_data=master_data
 
-    def start(self,name,period,state,repeat_questions):
-        data=self.master_data
+    def start(self,name,period,state,repeat_questions,*,selected_data=None):
+        data=self.master_data if selected_data is None else selected_data
         with self.database.transaction(immediate=hasattr(self.database.models,'BankCatalog')) as tx:
             m=tx.models
             if tx.list(m.GameSession,filters={'status':'ACTIVE'}):
@@ -48,6 +48,21 @@ class SessionStore:
             ids=tuple(e.student_id for e in roster)
             if names!=data.randomizer.students or ids!=data.student_ids:
                 raise ValueError('Roster changed; restart application')
+            if selected_data is not None:
+                from database.question_banks import QuestionBankStore
+                store=QuestionBankStore(self.database)
+                if not hasattr(m,'SessionPreferences'):
+                    raise ValueError('Explicit selection requires schema v4')
+                if len(names)<2 or len(set(names))!=len(names):
+                    raise ValueError('Invalid classroom roster')
+                for key,loaded in ((data.truth_id,data.truth),(data.dare_id,data.dare)):
+                    if store._loaded_bank(tx,tx.require(m.QuestionBank,key))!=loaded:
+                        raise ValueError('Selected bank content changed; select again')
+                name,period=classroom.class_name,classroom.period
+                tx.update(m.SessionPreferences,1,class_id=data.class_id,
+                    truth_external_id=data.truth.bank.bank_id,
+                    dare_external_id=data.dare.bank.bank_id,
+                    updated_at=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f'))
             settings=tx.require(m.AppSettings,1)
             session=tx.add(m.GameSession,class_id=data.class_id,class_name_snapshot=name,
                 period_snapshot=period,truth_bank_id=data.truth_id,dare_bank_id=data.dare_id,
@@ -58,7 +73,7 @@ class SessionStore:
             for student_id,label in zip(ids,names):
                 tx.add(m.SessionParticipant,session_id=key,class_id=data.class_id,
                        student_id=student_id,display_name_snapshot=label)
-            return key
+            return (key,name,period) if selected_data is not None else key
 
     def end(self,session_id):
         with self.database.transaction() as tx:

@@ -193,6 +193,27 @@ class SessionController:
         self.loaded_truth_bank=data.truth
         self.loaded_dare_bank=data.dare
 
+    def start_selected(self, *, preferences=None):
+        """Start with explicit or saved selections; publish context only after commit."""
+        self._require(Phase.NO_SESSION)
+        if self.session_store is None:
+            raise RuntimeError('Persistent session store required')
+        self.unfinished_session=self.session_store.unfinished()
+        if self.unfinished_session is not None:
+            self._publish()
+            raise RuntimeError('An unfinished persistent session exists; recover or abandon it first')
+        from database.startup import load_selected
+        data=load_selected(self.session_store.database,preferences=preferences)
+        key,name,period=self.session_store.start(None,None,self.state,self.repeat_questions,
+                                                selected_data=data)
+        self._use_master_data(data)
+        self.session_id=key
+        self.randomizer.reset_questions()
+        self._publish(phase=Phase.READY,class_name=name,period=period,
+            scores=tuple((s,0) for s in self.randomizer.students),round_number=1,
+            selection=None,present=self.randomizer.students,round_labels=(),timer=None,
+            student_revealed=False,round_score=None,round_votes=None,draft_votes=(0,0,0))
+
     def start(self, class_name, period):
         self._require(Phase.NO_SESSION)
         if not class_name.strip() or not period.strip():
