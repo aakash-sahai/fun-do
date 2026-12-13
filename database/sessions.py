@@ -10,6 +10,12 @@ def _snapshot_default(value):
         return str(value)
     raise TypeError(f'Unsupported question snapshot value: {type(value).__name__}')
 
+OPEN_PHASES = ('SPINNING','RESPONDING','VOTING')
+
+def _skip_values():
+    return dict(phase='SKIPPED',timer_deadline_utc=None,paused_remaining_seconds=None,
+                draft_up_count=0,draft_neutral_count=0,draft_down_count=0)
+
 class SessionStore:
     def __init__(self,database,master_data):
         self.database=database
@@ -51,6 +57,8 @@ class SessionStore:
             row=tx.require(tx.models.GameSession,session_id)
             if row.status!='ACTIVE':
                 raise RuntimeError('Session is not active')
+            if any(r.phase in OPEN_PHASES for r in tx.list(tx.models.GameRound,filters={'session_id':session_id})):
+                raise RuntimeError('Cannot end session with an unfinished round')
             tx.update(tx.models.GameSession,session_id,status='ENDED',
                       ended_at=datetime.now(timezone.utc).isoformat())
 
@@ -69,10 +77,8 @@ class SessionStore:
             if row.status!='ACTIVE':
                 raise RuntimeError('Session is no longer active')
             for round_row in tx.list(m.GameRound,filters={'session_id':session_id}):
-                if round_row.phase in ('SPINNING','RESPONDING','VOTING'):
-                    tx.update(m.GameRound,round_row.round_id,phase='SKIPPED',
-                              timer_deadline_utc=None,paused_remaining_seconds=None,
-                              draft_up_count=0,draft_neutral_count=0,draft_down_count=0)
+                if round_row.phase in OPEN_PHASES:
+                    tx.update(m.GameRound,round_row.round_id,**_skip_values())
             tx.update(m.GameSession,session_id,status='ABANDONED',
                       ended_at=datetime.now(timezone.utc).isoformat())
 
@@ -129,9 +135,16 @@ class SessionStore:
 
     def transition_round(self,round_id,phase,**values):
         with self.database.transaction() as tx:
-            if phase in ('VOTING','SKIPPED','GHOST_COMPLETE'):
-                values.update(timer_deadline_utc=None,paused_remaining_seconds=None)
-            tx.update(tx.models.GameRound,round_id,phase=phase,**values)
+            m=tx.models
+            row=tx.require(m.GameRound,round_id)
+            session=tx.require(m.GameSession,row.session_id)
+            allowed={'SPINNING':('SKIPPED',), 'RESPONDING':('SKIPPED','GHOST_COMPLETE' if row.is_ghost else 'VOTING'), 'VOTING':('SKIPPED',)}
+            if session.status!='ACTIVE' or phase not in allowed.get(row.phase,()):
+                raise RuntimeError('Invalid round termination or transition')
+            values.update(timer_deadline_utc=None,paused_remaining_seconds=None)
+            if phase in ('SKIPPED','GHOST_COMPLETE'):
+                values.update(draft_up_count=0,draft_neutral_count=0,draft_down_count=0)
+            tx.update(m.GameRound,round_id,phase=phase,**values)
 
     def save_timer(self,round_id,total,deadline,paused,*,revealed_at=None):
         with self.database.transaction() as tx:

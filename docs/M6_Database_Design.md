@@ -110,3 +110,6 @@ M6.4.3a: Decimal question snapshot values are encoded as exact decimal strings; 
 
 ### M6.4.4 durable countdown
 Reveal commits RESPONDING, UTC reveal time and UTC deadline together. Pause stores fractional remaining seconds, resume projects monotonic remaining onto UTC, extensions persist total and active representation. End response and skip clear both timer fields. Live monotonic timing is unchanged; wall clock is injectable for tests. Recovery remains deferred. Scheduled callback database failures leave the prior state intact; automatic retry is not implemented.
+
+### M6.4.5 termination integrity
+Normal closure explicitly rejects open rounds in the service layer in addition to the schema trigger. Round transitions require an active session and legal source phase; skip and Ghost completion clear timer and draft fields atomically. Abandonment preserves scored rounds and votes. Existing callback identity guards are regression-tested across session boundaries. UTC timestamp review: explicit timestamps use offset-aware ISO 8601, while schema defaults use SQLite UTC CURRENT_TIMESTAMP; mixed historical representations remain supported and normalization is deferred to recovery rather than rewriting history or migrating the schema.

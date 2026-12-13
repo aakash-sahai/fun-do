@@ -360,3 +360,103 @@ def test_stale_timer_callback_does_not_write(setup):
     old_callback()
     assert timer_row(db,c.round_id)==row
     assert c.state.phase==Phase.QUESTION_REVEALED
+
+@pytest.mark.parametrize('action',['abort','skip_scoring'])
+def test_termination_clears_drafts(setup,action):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.set_vote(0,1)
+    with db.transaction() as tx:
+        tx.update(tx.models.GameRound,c.round_id,draft_up_count=1)
+    getattr(c,action)()
+    assert c.state.draft_votes==(0,0,0)
+    with db.transaction() as tx:
+        r=tx.require(tx.models.GameRound,c.round_id)
+        assert (r.phase,r.draft_up_count,r.draft_neutral_count,r.draft_down_count)==('SKIPPED',0,0,0)
+        assert tx.get(tx.models.RoundVote,c.round_id) is None
+    c.end()
+
+def test_end_rejects_open_round(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    old=c.state
+    with pytest.raises(RuntimeError):
+        c.end()
+    with pytest.raises(RuntimeError,match='unfinished round'):
+        c.session_store.end(c.session_id)
+    assert c.state is old
+    with db.transaction() as tx:
+        assert tx.require(tx.models.GameSession,c.session_id).status=='ACTIVE'
+
+def test_abandon_preserves_scored_round(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.end_response()
+    c.complete_votes(1,0,0)
+    scored=c.round_id
+    c.advance()
+    c.spin()
+    skipped=c.round_id
+    restarted=controller(db,data)
+    restarted.abandon_previous(c.session_id,confirmed=True)
+    with db.transaction() as tx:
+        m=tx.models
+        assert tx.require(m.GameRound,scored).phase=='SCORED'
+        assert tx.require(m.RoundVote,scored).score_delta==100
+        assert tx.require(m.GameRound,skipped).phase=='SKIPPED'
+        assert tx.require(m.GameSession,c.session_id).status=='ABANDONED'
+
+@pytest.mark.parametrize('action',['abort','abandon'])
+def test_termination_failure_rolls_back(setup,action):
+    from sqlalchemy import text
+    from database.repository import ConstraintViolation
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    c.pause_timer()
+    old=c.state
+    row=timer_row(db,c.round_id)
+    restarted=controller(db,data)
+    with db.engine.begin() as conn:
+        if action=='abort':
+            conn.execute(text("CREATE TRIGGER fail_close BEFORE UPDATE OF phase ON game_rounds WHEN NEW.phase='SKIPPED' BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+        else:
+            conn.execute(text("CREATE TRIGGER fail_close BEFORE UPDATE OF status ON game_sessions WHEN NEW.status='ABANDONED' BEGIN SELECT RAISE(ABORT,'test failure'); END"))
+    with pytest.raises(ConstraintViolation):
+        if action=='abort':
+            c.abort()
+        else:
+            restarted.abandon_previous(c.session_id,confirmed=True)
+    assert c.state is old and timer_row(db,c.round_id)==row
+    assert restarted.unfinished_session[0]==c.session_id
+    with db.transaction() as tx:
+        assert tx.require(tx.models.GameSession,c.session_id).status=='ACTIVE'
+
+def test_callbacks_after_termination_and_restart(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    callbacks[1]()
+    old_callbacks=tuple(callbacks)
+    key=c.round_id
+    c.abort()
+    c.end()
+    c.start('APPC','3')
+    c.spin()
+    state=c.state
+    row=timer_row(db,c.round_id)
+    now[0]=100
+    for fn in old_callbacks:
+        fn()
+    assert c.state is state and timer_row(db,c.round_id)==row
+    assert timer_row(db,key)[0]=='SKIPPED'
+
+def test_terminal_round_rejects_repeated_transition(setup):
+    db,data=setup
+    c,now,callbacks,epoch=timed_controller(db,data)
+    c.abort()
+    with pytest.raises(RuntimeError,match='Invalid round'):
+        c.session_store.transition_round(c.round_id,'SKIPPED')
+    c.end()
