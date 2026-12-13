@@ -79,11 +79,11 @@ CREATE TABLE game_rounds (
  round_id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, round_number INTEGER NOT NULL CHECK(round_number>0),
  student_id INTEGER, is_ghost INTEGER NOT NULL DEFAULT 0 CHECK(is_ghost IN (0,1)), mode TEXT NOT NULL, bank_id INTEGER NOT NULL, question_id INTEGER NOT NULL,
  question_snapshot_json TEXT NOT NULL CHECK(json_valid(question_snapshot_json)), effective_seconds INTEGER NOT NULL CHECK(effective_seconds>0 AND typeof(effective_seconds)='integer'),
- student_index INTEGER NOT NULL CHECK(student_index>=0), mode_index INTEGER NOT NULL CHECK(mode_index BETWEEN 0 AND 7), question_slot INTEGER NOT NULL CHECK(question_slot BETWEEN 0 AND 11), wheel_labels_json TEXT NOT NULL CHECK(json_valid(wheel_labels_json)), truth_sectors INTEGER NOT NULL CHECK(truth_sectors BETWEEN 0 AND 8),
- timer_total_seconds INTEGER NOT NULL CHECK(timer_total_seconds>=effective_seconds), draft_up_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_up_count>=0 AND typeof(draft_up_count)='integer'), draft_neutral_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_neutral_count>=0 AND typeof(draft_neutral_count)='integer'), draft_down_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_down_count>=0 AND typeof(draft_down_count)='integer'),
+ student_index INTEGER NOT NULL CHECK(student_index>=0), mode_index INTEGER NOT NULL CHECK(mode_index BETWEEN 0 AND 7), question_slot INTEGER NOT NULL CHECK(question_slot BETWEEN 0 AND 11), wheel_labels_json TEXT NOT NULL CHECK(json_valid(wheel_labels_json) AND json_type(wheel_labels_json)='array' AND student_index<json_array_length(wheel_labels_json)), truth_sectors INTEGER NOT NULL CHECK(truth_sectors BETWEEN 0 AND 8),
+ timer_total_seconds INTEGER NOT NULL CHECK(timer_total_seconds>=effective_seconds AND typeof(timer_total_seconds)='integer'), draft_up_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_up_count>=0 AND typeof(draft_up_count)='integer'), draft_neutral_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_neutral_count>=0 AND typeof(draft_neutral_count)='integer'), draft_down_count INTEGER NOT NULL DEFAULT 0 CHECK(draft_down_count>=0 AND typeof(draft_down_count)='integer'),
  timer_source TEXT NOT NULL CHECK(timer_source IN ('TRUTH_GLOBAL','DARE_GLOBAL','QUESTION','BANK_DEFAULT','OVERRIDE')),
  phase TEXT NOT NULL DEFAULT 'SPINNING' CHECK(phase IN ('SPINNING','RESPONDING','VOTING','SCORED','SKIPPED','VOID','GHOST_COMPLETE')),
- eligible_voters INTEGER NOT NULL CHECK(eligible_voters>=0), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ eligible_voters INTEGER NOT NULL CHECK(eligible_voters>=0 AND typeof(eligible_voters)='integer'), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  revealed_at TEXT, timer_deadline_utc TEXT, paused_remaining_seconds REAL CHECK(paused_remaining_seconds>=0),
  CHECK((is_ghost=1 AND student_id IS NULL AND eligible_voters=0) OR (is_ghost=0 AND student_id IS NOT NULL)), UNIQUE(session_id,round_number), UNIQUE(round_id,session_id),
  FOREIGN KEY(session_id,student_id) REFERENCES session_participants(session_id,student_id),
@@ -120,7 +120,20 @@ CREATE TRIGGER validate_vote BEFORE INSERT ON round_votes BEGIN
  SELECT CASE WHEN NEW.evaluation_source<>CASE WHEN (SELECT count(*) FROM session_participants p JOIN game_rounds r ON r.session_id=p.session_id WHERE r.round_id=NEW.round_id AND p.present=1)=1 THEN 'TEACHER' ELSE 'CLASS' END THEN RAISE(ABORT,'Invalid evaluation source') END;
  SELECT CASE WHEN NEW.score_delta<>(SELECT CASE WHEN n<0 THEN -1 ELSE 1 END * ((2*abs(n)+v)/(2*v)) FROM (SELECT CASE WHEN mode='TRUTH' THEN 100*NEW.up_count+50*NEW.neutral_count ELSE 100*(NEW.up_count-NEW.down_count) END AS n, NEW.up_count+NEW.neutral_count+NEW.down_count AS v FROM game_rounds WHERE round_id=NEW.round_id)) THEN RAISE(ABORT,'Invalid normalized score') END;
 END;
-CREATE TRIGGER register_vote AFTER INSERT ON round_votes BEGIN UPDATE game_rounds SET phase='SCORED' WHERE round_id=NEW.round_id; END;
+CREATE TRIGGER register_vote AFTER INSERT ON round_votes BEGIN
+ INSERT INTO round_attendance(round_id,session_id,student_id,stage,present)
+ SELECT NEW.round_id,p.session_id,p.student_id,'EVALUATION',p.present FROM session_participants p JOIN game_rounds r ON r.session_id=p.session_id WHERE r.round_id=NEW.round_id;
+ UPDATE game_rounds SET phase='SCORED',eligible_voters=NEW.eligible_voters,draft_up_count=0,draft_neutral_count=0,draft_down_count=0 WHERE round_id=NEW.round_id;
+END;
+CREATE TRIGGER snapshot_selection AFTER INSERT ON game_rounds BEGIN
+ INSERT INTO round_attendance(round_id,session_id,student_id,stage,present)
+ SELECT NEW.round_id,session_id,student_id,'SELECTION',present FROM session_participants WHERE session_id=NEW.session_id;
+END;
+CREATE TRIGGER unique_bank_code BEFORE INSERT ON question_bank_items BEGIN
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM question_bank_items i JOIN questions q ON q.question_id=i.question_id WHERE i.bank_id=NEW.bank_id AND q.code=(SELECT code FROM questions WHERE question_id=NEW.question_id)) THEN RAISE(ABORT,'Duplicate bank question code') END;
+END;
+CREATE TRIGGER immutable_snapshot BEFORE UPDATE ON round_attendance BEGIN SELECT RAISE(ABORT,'Immutable attendance snapshot'); END;
+CREATE TRIGGER no_snapshot_delete BEFORE DELETE ON round_attendance BEGIN SELECT RAISE(ABORT,'Immutable attendance snapshot'); END;
 CREATE TRIGGER immutable_vote BEFORE UPDATE ON round_votes WHEN NEW.round_id<>OLD.round_id OR NEW.up_count IS NOT OLD.up_count OR NEW.down_count IS NOT OLD.down_count OR NEW.neutral_count IS NOT OLD.neutral_count OR NEW.evaluation_source IS NOT OLD.evaluation_source OR NEW.eligible_voters IS NOT OLD.eligible_voters OR NEW.score_delta<>OLD.score_delta OR NEW.registered_at<>OLD.registered_at OR OLD.voided_at IS NOT NULL OR NEW.voided_at IS NULL OR coalesce(trim(NEW.void_reason),'')='' BEGIN SELECT RAISE(ABORT,'Only one audited void is allowed'); END;
 CREATE TRIGGER void_vote AFTER UPDATE OF voided_at ON round_votes BEGIN UPDATE game_rounds SET phase='VOID' WHERE round_id=NEW.round_id; END;
 CREATE TRIGGER no_vote_delete BEFORE DELETE ON round_votes BEGIN SELECT RAISE(ABORT,'Void votes instead of deleting'); END;
