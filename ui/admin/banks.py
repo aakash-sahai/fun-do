@@ -1,4 +1,5 @@
 """Bank catalog, published version inspection and lifecycle controls."""
+from io import BytesIO
 import panel as pn
 import pandas as pd
 from database.question_banks import QuestionBankStore
@@ -21,6 +22,74 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
     locked=False
     selected=None
 
+    import_mode=pn.widgets.Select(name='Import mode',options=['TRUTH','DARE'])
+    upload=pn.widgets.FileInput(name='Bank package',accept='.xlsx,.zip')
+    preview_button=pn.widgets.Button(name='Preview import',button_type='primary',disabled=True)
+    publish=pn.widgets.Button(name='Publish import',button_type='success',disabled=True)
+    import_confirm=pn.widgets.Checkbox(name='Confirm publication',disabled=True)
+    import_notice=pn.pane.Str('',styles={'white-space':'pre-wrap'})
+    preview_columns=['Position','Code','Type','Topic','Prompt']
+    preview_table=pn.widgets.Tabulator(pd.DataFrame(columns=preview_columns),
+        name='Import questions',disabled=True,show_index=False,pagination='local',page_size=10)
+    pending=None
+
+    def update_import(event=None):
+        upload.disabled=import_mode.disabled=locked
+        preview_button.disabled=locked or not upload.value
+        import_confirm.disabled=locked or pending is None
+        publish.disabled=import_confirm.disabled or not import_confirm.value
+
+    def invalidate_import(event=None):
+        nonlocal pending
+        pending=None
+        import_confirm.value=False
+        import_notice.object=''
+        preview_table.value=pd.DataFrame(columns=preview_columns)
+        update_import()
+
+    def preview_import(event=None):
+        nonlocal pending
+        invalidate_import()
+        if locked or not upload.value:
+            return
+        try:
+            pending=store.preview_import(BytesIO(upload.value),import_mode.value)
+            b=pending.loaded.bank
+            preview_table.value=pd.DataFrame([[i+1,q.code,getattr(q,'question_type','VERBAL'),
+                getattr(q,'topic',''),q.prompt] for i,q in enumerate(b.questions)],columns=preview_columns)
+            current=pending.current
+            import_notice.object='\n'.join([
+                f'{b.bank_name} | {b.bank_id} | {pending.mode}',
+                f'Action: {pending.action} | Proposed version: {pending.proposed_version}',
+                f'Current version: {current.bank_version if current else "None"} | Current sessions: {current.session_count if current else 0}',
+                f'Status after publication: {"Active" if pending.active else "Archived"}',
+                f'Questions: {len(b.questions)} | Assets: {len(pending.loaded.assets)}',
+                *sorted(pending.loaded.assets)])
+        except (ValueError,RuntimeError,OSError) as exc:
+            pending=None
+            import_notice.object=str(exc)
+        update_import()
+
+    def publish_import(event=None):
+        if locked or pending is None or not import_confirm.value:
+            return
+        try:
+            result=store.commit_import(pending,confirmed=True)
+        except (ValueError,RuntimeError,OSError) as exc:
+            invalidate_import()
+            import_notice.object=str(exc)
+            return
+        invalidate_import()
+        reload()
+        on_change()
+        import_notice.object=f'{result.action}: {result.catalog.latest.name} | Version {result.catalog.latest.bank_version}'
+
+    upload.param.watch(invalidate_import,'value')
+    import_mode.param.watch(invalidate_import,'value')
+    import_confirm.param.watch(update_import,'value')
+    preview_button.on_click(preview_import)
+    publish.on_click(publish_import)
+
     def update_controls(event=None):
         confirm.disabled=locked or selected is None or selected.builtin
         archive.disabled=confirm.disabled or not confirm.value or not selected.active
@@ -31,6 +100,9 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
         if locked != locked_now:
             confirm.value=False
         locked=locked_now
+        if locked:
+            invalidate_import()
+        update_import()
         update_controls()
 
     def lifecycle(active):
@@ -69,6 +141,22 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
         disabled=True,show_index=False,pagination='local',page_size=15,sizing_mode='stretch_width')
     loaded=None
     updating=False
+    export_notice=pn.pane.Str('')
+
+    def download_version():
+        if version.value is None or selected is None or selected.builtin:
+            raise ValueError('Select an imported bank version')
+        try:
+            result=store.export_bank(version.value)
+            download.filename=result.filename
+            export_notice.object='Export prepared.'
+            return BytesIO(result.content)
+        except (ValueError,RuntimeError,OSError) as exc:
+            export_notice.object=str(exc)
+            raise
+
+    download=pn.widgets.FileDownload(label='Export selected version',callback=download_version,
+        filename='QuestionBank.zip',disabled=True,auto=True)
 
     def inspect_question(event=None):
         detail.object=''
@@ -87,6 +175,8 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
 
     def inspect_version(event=None):
         nonlocal loaded
+        download.disabled=True
+        export_notice.object=''
         loaded=None
         metadata.object=detail.object=''
         question.options={'Select question':None}
@@ -97,6 +187,8 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
         try:
             v=store.get_version(version.value)
             loaded=store.loaded_bank(v.bank_id)
+            download.disabled=selected is None or selected.builtin
+            download.filename='QuestionBank.xlsx' if v.mode=='TRUTH' and not loaded.assets else 'QuestionBank.zip'
             metadata.object='\n'.join([f'{v.name} | {v.mode} | Version {v.bank_version}',
                 f'External ID: {v.external_bank_id}',f'Subject: {v.subject}',
                 f'Questions: {v.question_count} | Sessions: {v.session_count}',
@@ -165,11 +257,15 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
     version.param.watch(inspect_version,'value')
     question.param.watch(inspect_question,'value')
     reload()
+    update_import()
     view=pn.Column(pn.pane.Markdown('## Question Bank Management'),
         pn.Row(mode,search,archived,refresh),status,catalog,bank,
         pn.Row(confirm,archive,restore),lifecycle_notice,
-        pn.pane.Markdown('### Version history'),history,version,metadata,
+        pn.pane.Markdown('### Version history'),history,version,metadata,download,export_notice,
         pn.pane.Markdown('### Ordered questions'),questions,question,detail,
+        pn.pane.Markdown('### Import question bank'),
+        pn.Row(import_mode,upload,preview_button),import_notice,preview_table,
+        pn.Row(import_confirm,publish),
         sizing_mode='stretch_width')
 
     return (view,render) if with_render else view
