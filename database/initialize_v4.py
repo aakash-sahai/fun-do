@@ -15,6 +15,8 @@ EXTENSION = Path(__file__).with_name('schema_v4_extension.sql')
 
 def validate_v4(conn):
     validate(conn,4)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='student_merges'").fetchone():
+        raise MigrationRequired('Obsolete v4 schema; initialize a fresh database')
     for table in ('session_runtime','bank_catalog','session_preferences','bank_item_order','bank_drafts','draft_questions','draft_assets'):
         conn.execute('SELECT * FROM '+table+' LIMIT 0')
     for message,sql in V4_CHECKS.items():
