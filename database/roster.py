@@ -40,6 +40,9 @@ class StudentRecord:
     first_name: str | None
     last_name: str | None
 
+def merged_ids(tx):
+    return {r.source_id for r in tx.list(tx.models.StudentMerge)} if hasattr(tx.models,'StudentMerge') else set()
+
 def _student(row):
     return StudentRecord(row.student_id,row.display_name,row.external_id,row.first_name,row.last_name)
 
@@ -142,7 +145,8 @@ class RosterStore:
         query=query.strip().casefold()
         with self.database.transaction() as tx:
             rows=tx.list(tx.models.Student)
-            matches=[_student(row) for row in rows if any(
+            archived=merged_ids(tx)
+            matches=[_student(row) for row in rows if row.student_id not in archived and any(
                 query in (value or '').casefold() for value in
                 (row.display_name,row.external_id,row.first_name,row.last_name))]
             return tuple(sorted(matches,key=lambda s:(s.display_name.casefold(),s.student_id)))
@@ -154,6 +158,8 @@ class RosterStore:
         with management_transaction(self.database) as tx:
             model=tx.models.Student
             row=tx.require(model,student_id)
+            if student_id in merged_ids(tx):
+                raise ValueError('Student is merged')
             fields=_student_fields(**{key:changes.get(key,getattr(row,key)) for key in allowed})
             if hasattr(tx.models,'BankCatalog'):
                 if (row.external_id or '').startswith('__demo__:'):
@@ -170,6 +176,8 @@ class RosterStore:
         with management_transaction(self.database) as tx:
             m=tx.models
             model=m.ClassEnrollment
+            if active and student_id in merged_ids(tx):
+                raise ValueError('Student is merged')
             if hasattr(m,'BankCatalog'):
                 classroom=tx.require(m.ClassRoom,class_id)
                 student=tx.require(m.Student,student_id)
@@ -216,6 +224,8 @@ class RosterStore:
             row=tx.require(m.ClassEnrollment,(class_id,student_id))
             classroom=tx.require(m.ClassRoom,class_id)
             if active:
+                if student_id in merged_ids(tx):
+                    raise ValueError('Student is merged')
                 if not classroom.active:
                     raise ValueError('Cannot activate enrollment in an archived classroom')
                 _validate_enrollment_label(tx,class_id,student_id,row.student.display_name)

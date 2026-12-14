@@ -1,6 +1,6 @@
 """Read-only roster import planning; shared transaction-level planner for commit."""
 from dataclasses import dataclass
-from database.roster import _classroom, _student, _protect_demo, Classroom, StudentRecord
+from database.roster import _classroom, _student, _protect_demo, Classroom, StudentRecord, merged_ids
 from database.roster_import import RosterRow, _parse_rows, HEADERS
 
 @dataclass(frozen=True)
@@ -37,9 +37,10 @@ def plan_import(tx,class_id,rows):
         tuple(getattr(a,key) for key in HEADERS)!=tuple(getattr(b,key) for key in HEADERS)
         for a,b in zip(rows,validated)):
         raise ValueError('Expected normalized roster rows')
-    students={s.student_id:_student(s) for s in tx.list(m.Student)}
+    archived=merged_ids(tx)
+    students={s.student_id:_student(s) for s in tx.list(m.Student) if s.student_id not in archived}
     external={s.external_id:s for s in students.values() if s.external_id is not None}
-    enrollments={e.student_id:bool(e.active) for e in tx.list(m.ClassEnrollment,filters={'class_id':class_id})}
+    enrollments={e.student_id:bool(e.active) for e in tx.list(m.ClassEnrollment,filters={'class_id':class_id}) if e.student_id in students}
     labels={students[sid].display_name:sid for sid,active in enrollments.items() if active}
     local={}
     for sid in enrollments:
