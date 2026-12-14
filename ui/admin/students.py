@@ -1,5 +1,10 @@
 """Global student directory, independent of classroom enrollment."""
 import panel as pn
+from io import BytesIO
+from database.roster_import import parse_roster
+from database.roster_preview import preview_import
+from database.roster_commit import commit_import
+from database.roster_template import template_bytes
 from database.roster import RosterStore
 
 def build_students(database, *, on_change=lambda:None):
@@ -13,9 +18,64 @@ def build_students(database, *, on_change=lambda:None):
     save=pn.widgets.Button(name='Create student',button_type='primary')
     details=pn.pane.Str('')
     notice=pn.pane.Str('')
+    target=pn.widgets.Select(name='Import classroom',options={'Select classroom':None})
+    upload=pn.widgets.FileInput(name='Roster file',accept='.csv,.xlsx')
+    preview_button=pn.widgets.Button(name='Preview roster',button_type='primary')
+    confirm=pn.widgets.Checkbox(name='Confirm roster import')
+    commit=pn.widgets.Button(name='Import roster',button_type='success')
+    report=pn.pane.Str('',styles={'white-space':'pre-wrap'})
+    refresh_classes=pn.widgets.Button(name='Refresh import classrooms')
+    plan=None
+    downloads=[pn.widgets.FileDownload(name=f'Download {fmt.upper()} template',
+        filename=f'roster.{fmt}',callback=lambda fmt=fmt:BytesIO(template_bytes(fmt))) for fmt in ('csv','xlsx')]
     locked=False
     updating=False
     selected=None
+    def import_controls():
+        upload.disabled=locked
+        preview_button.disabled=locked or target.value is None or not upload.value
+        confirm.disabled=locked or plan is None or not plan.can_commit
+        commit.disabled=confirm.disabled or not confirm.value
+    def invalidate(event=None):
+        nonlocal plan
+        plan=None
+        confirm.value=False
+        report.object=''
+        import_controls()
+    def refresh_targets(event=None):
+        old=target.value
+        options={'Select classroom':None}
+        options.update({f'{c.class_name} | Period {c.period} [#{c.class_id}]':c.class_id
+            for c in store.list_classes() if (c.class_name,c.period,c.academic_year)!=('Demo','Demo','')})
+        if options!=target.options:
+            target.options=options
+            target.value=old if old in options.values() else None
+            invalidate()
+    def preview_file(event):
+        nonlocal plan
+        invalidate()
+        try:
+            if locked:
+                raise RuntimeError('Management changes are locked')
+            plan=preview_import(database,target.value,parse_roster(upload.value,filename=upload.filename))
+            report.object='\\n'.join([f'Classroom: {plan.classroom.class_name} | Period {plan.classroom.period}']+
+                [f'Row {r.source.row_number}: {r.source.display_name} | {r.action} | '+ '; '.join(r.warnings+r.errors)
+                 for r in plan.rows])
+        except (ValueError,RuntimeError) as exc:
+            report.object=str(exc)
+        import_controls()
+    def apply_file(event):
+        try:
+            if locked:
+                raise RuntimeError('Management changes are locked')
+            result=commit_import(database,plan,confirmed=confirm.value)
+            invalidate()
+            reload(catalog.value)
+            on_change()
+            report.object=f'Import complete: {result.created} created, {result.enrolled} enrolled, {result.reactivated} reactivated, {result.unchanged} unchanged.'
+        except (ValueError,RuntimeError) as exc:
+            invalidate()
+            report.object=str(exc)
     def controls():
         reserved=selected is not None and (selected.external_id or '').startswith('__demo__:')
         for widget in (*fields.values(),save):
@@ -70,7 +130,16 @@ def build_students(database, *, on_change=lambda:None):
         if locked!=value:
             locked=value
             controls()
+            invalidate()
+    target.param.watch(invalidate,'value')
+    upload.param.watch(invalidate,'value')
+    confirm.param.watch(lambda event:import_controls(),'value')
+    refresh_classes.on_click(refresh_targets)
+    preview_button.on_click(preview_file)
+    commit.on_click(apply_file)
+    refresh_targets()
+    import_controls()
     reload()
     return pn.Column(pn.Row(search,refresh),catalog,details,fields['display_name'],
                      pn.Row(fields['first_name'],fields['last_name']),fields['external_id'],
-                     save,notice,sizing_mode='stretch_width'),render
+                     save,notice,pn.pane.Markdown('## Bulk roster import'),pn.Row(*downloads),target,refresh_classes,upload,preview_button,report,confirm,commit,sizing_mode='stretch_width'),render
