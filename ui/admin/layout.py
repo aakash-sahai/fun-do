@@ -256,4 +256,8 @@ def build_admin(controller):
     bind(controller,pn.state.curdoc,render)
     controls = pn.Column(odds,probability,repeat,timer_settings,pn.pane.Markdown("## Attendance"),attendance_status,attendance,pn.Row(all_present,all_absent),pn.Row(spin,abort,advance),countdown,pn.Row(pause,resume,extend,finish),question,vote_panel, sizing_mode="stretch_width", min_width=0)
     body = pn.Row(controls, board, sizing_mode="stretch_width")
-    return pn.Column(header, error, recovery, *([setup] if setup is not None else []), *([pn.Accordion(('Classrooms',management),('Students',students),active=[])] if management is not None else []), body, sizing_mode="stretch_width")
+    game = pn.Column(header, error, recovery, *([setup] if setup is not None else []), body, sizing_mode="stretch_width")
+    if management is None:
+        return game
+    banks = pn.Column(pn.pane.Markdown("## Question Bank Management\n\nQuestion bank management is not yet available."), sizing_mode="stretch_width")
+    return pn.Tabs(("Game", game), ("Classes", management), ("Students", students), ("Banks", banks), active=0, dynamic=False, sizing_mode="stretch_width")
