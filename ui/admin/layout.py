@@ -22,7 +22,7 @@ def build_admin(controller):
         from ui.admin.classrooms import build_classrooms
         management, render_management = build_classrooms(controller.session_store.database, on_change=refresh_setup)
         from ui.admin.students import build_students
-        students, render_students = build_students(controller.session_store.database)
+        students, render_students = build_students(controller.session_store.database, on_change=refresh_setup)
     setup_locked = None
     odds = pn.widgets.IntSlider(name='Truth sectors (out of 8)',start=0,end=8,value=controller.state.truth_sectors)
     probability = pn.pane.Str('')
@@ -260,4 +260,4 @@ def build_admin(controller):
     if management is None:
         return game
     banks = pn.Column(pn.pane.Markdown("## Question Bank Management\n\nQuestion bank management is not yet available."), sizing_mode="stretch_width")
-    return pn.Tabs(("Game", game), ("Classes", management), ("Students", students), ("Banks", banks), active=0, dynamic=False, sizing_mode="stretch_width")
+    return pn.Tabs(("Game", game), ("Classes", management), ("Students", students), ("Banks", banks), active=0, dynamic=False, sizing_mode="stretch_width", stylesheets=[".bk-tab { font-size: 18px !important; font-weight: 600; min-height: 48px; padding: 8px 20px !important; } .bk-tab.bk-active { border-bottom: 4px solid #166534 !important; }"])
