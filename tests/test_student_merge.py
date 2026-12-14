@@ -104,8 +104,7 @@ def test_merge_reimport_and_chain(context):
     commit_merge(db,preview_merge(db,b,c),confirmed=True)
     with pytest.raises(ValueError):
         preview_merge(db,c,a)
-    from io import BytesIO
-    rows=parse_roster(BytesIO(b'display_name\nCarly\n'),filename='roster.csv')
+    rows=parse_roster(b'display_name\nCarly\n',filename='roster.csv')
     plan=preview_import(db,cid,rows)
     assert plan.can_commit
     assert plan.rows[0].action=='UNCHANGED'
