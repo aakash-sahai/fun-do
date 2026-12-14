@@ -23,6 +23,8 @@ def build_admin(controller):
         management, render_management = build_classrooms(controller.session_store.database, on_change=refresh_setup)
         from ui.admin.students import build_students
         students, render_students = build_students(controller.session_store.database, on_change=refresh_setup)
+        from ui.admin.banks import build_banks
+        banks, render_banks = build_banks(controller.session_store.database, on_change=refresh_setup, with_render=True)
     setup_locked = None
     odds = pn.widgets.IntSlider(name='Truth sectors (out of 8)',start=0,end=8,value=controller.state.truth_sectors)
     probability = pn.pane.Str('')
@@ -156,6 +158,7 @@ def build_admin(controller):
                 locked = p != Phase.NO_SESSION or pending is not None
                 render_management(locked)
                 render_students(locked)
+                render_banks(locked)
                 if locked != setup_locked:
                     render_setup(locked)
                     setup_locked = locked
@@ -259,6 +262,4 @@ def build_admin(controller):
     game = pn.Column(header, error, recovery, *([setup] if setup is not None else []), body, sizing_mode="stretch_width")
     if management is None:
         return game
-    from ui.admin.banks import build_banks
-    banks = build_banks(controller.session_store.database)
     return pn.Tabs(("Game", game), ("Classes", management), ("Students", students), ("Banks", banks), active=0, dynamic=False, sizing_mode="stretch_width", stylesheets=[".bk-tab { font-size: 18px !important; font-weight: 600; min-height: 48px; padding: 8px 20px !important; } .bk-tab.bk-active { border-bottom: 4px solid #166534 !important; }"])

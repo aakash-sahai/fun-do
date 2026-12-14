@@ -1,9 +1,9 @@
-"""Read-only catalog and published version inspection."""
+"""Bank catalog, published version inspection and lifecycle controls."""
 import panel as pn
 import pandas as pd
 from database.question_banks import QuestionBankStore
 
-def build_banks(database):
+def build_banks(database, *, on_change=lambda:None, with_render=False):
     pn.extension('tabulator')
     store=QuestionBankStore(database)
     mode=pn.widgets.Select(name='Bank mode',options=['All','TRUTH','DARE'])
@@ -14,6 +14,48 @@ def build_banks(database):
     version=pn.widgets.Select(name='Bank version',options={'Select version':None})
     question=pn.widgets.Select(name='Inspect question',options={'Select question':None})
     status=pn.pane.Str('')
+    lifecycle_notice=pn.pane.Str('')
+    confirm=pn.widgets.Checkbox(name='Confirm bank archive or restore')
+    archive=pn.widgets.Button(name='Archive bank',button_type='danger',disabled=True)
+    restore=pn.widgets.Button(name='Restore bank',button_type='primary',disabled=True)
+    locked=False
+    selected=None
+
+    def update_controls(event=None):
+        confirm.disabled=locked or selected is None or selected.builtin
+        archive.disabled=confirm.disabled or not confirm.value or not selected.active
+        restore.disabled=confirm.disabled or not confirm.value or selected.active
+
+    def render(locked_now):
+        nonlocal locked
+        if locked != locked_now:
+            confirm.value=False
+        locked=locked_now
+        update_controls()
+
+    def lifecycle(active):
+        if locked or selected is None or selected.builtin or not confirm.value:
+            return
+        key=(selected.external_bank_id,selected.mode)
+        try:
+            current=store.get_catalog(*key)
+            if current.active != selected.active or current.active == active:
+                raise ValueError('Bank status changed; refresh and confirm again.')
+            if active:
+                store.restore_bank(*key)
+            else:
+                store.archive_bank(*key)
+            confirm.value=False
+            reload()
+            on_change()
+            lifecycle_notice.object='Bank restored.' if active else 'Bank archived. Published versions and session history retained.'
+        except (ValueError,RuntimeError) as exc:
+            confirm.value=False
+            lifecycle_notice.object=str(exc)
+
+    confirm.param.watch(update_controls,'value')
+    archive.on_click(lambda event:lifecycle(False))
+    restore.on_click(lambda event:lifecycle(True))
     metadata=pn.pane.Str('',styles={'white-space':'pre-wrap'})
     detail=pn.pane.Str('',styles={'white-space':'pre-wrap'})
     columns=['Name','External ID','Mode','Subject','Version','Questions','Sessions','Status','Built-in']
@@ -68,13 +110,20 @@ def build_banks(database):
             status.object=str(exc)
 
     def inspect_bank(event=None):
+        nonlocal selected
         if updating:
             return
+        selected=None
+        confirm.value=False
+        lifecycle_notice.object=''
+        update_controls()
         version.options={'Select version':None}
         version.value=None
         history.value=pd.DataFrame(columns=vcols)
         if bank.value is not None:
             try:
+                selected=store.get_catalog(*bank.value)
+                update_controls()
                 versions=store.list_versions(*bank.value)
                 history.value=pd.DataFrame([[v.bank_version,v.name,v.question_count,v.session_count,v.imported_at]
                     for v in versions],columns=vcols)
@@ -116,8 +165,11 @@ def build_banks(database):
     version.param.watch(inspect_version,'value')
     question.param.watch(inspect_question,'value')
     reload()
-    return pn.Column(pn.pane.Markdown('## Question Bank Management'),
+    view=pn.Column(pn.pane.Markdown('## Question Bank Management'),
         pn.Row(mode,search,archived,refresh),status,catalog,bank,
+        pn.Row(confirm,archive,restore),lifecycle_notice,
         pn.pane.Markdown('### Version history'),history,version,metadata,
         pn.pane.Markdown('### Ordered questions'),questions,question,detail,
         sizing_mode='stretch_width')
+
+    return (view,render) if with_render else view
