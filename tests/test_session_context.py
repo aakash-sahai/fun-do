@@ -13,6 +13,8 @@ def test_exact_session_labels(context):
     labels=session_bank_labels(db,data.truth_id,data.dare_id)
     assert 'Truth: '+data.truth.bank.bank_name+' (v1)' in labels
     assert 'Dare: '+data.dare.bank.bank_name+' (v1)' in labels
+    assert labels.splitlines()==[f'Truth: {data.truth.bank.bank_name} (v1)',
+                                 f'Dare: {data.dare.bank.bank_name} (v1)']
     other=controller(db,data)
     snapshot=other.recovery_status()
     assert session_bank_labels(db,snapshot.session['truth_bank_id'],snapshot.session['dare_bank_id'])==labels

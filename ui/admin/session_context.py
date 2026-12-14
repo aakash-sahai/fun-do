@@ -6,5 +6,5 @@ def session_bank_labels(database, truth_id, dare_id):
     labels=[]
     for mode,key in (('Truth',truth_id),('Dare',dare_id)):
         bank=store.get_version(key)
-        labels.append(f'{mode}: {bank.name} (v{bank.bank_version}) [{bank.external_bank_id}]')
+        labels.append(f'{mode}: {bank.name} (v{bank.bank_version})')
     return '\n'.join(labels)

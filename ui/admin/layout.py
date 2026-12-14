@@ -190,7 +190,7 @@ def build_admin(controller):
                 active_context.object = ''
                 if active_context.visible:
                     data=controller.session_store.master_data
-                    active_context.object = f'{state.class_name} | Period {state.period}\\n' + session_bank_labels(
+                    active_context.object = f'{state.class_name} | Period {state.period}\n' + session_bank_labels(
                         controller.session_store.database,data.truth_id,data.dare_id)
             if p != Phase.NO_SESSION:
                 name.value,period.value = state.class_name,state.period
