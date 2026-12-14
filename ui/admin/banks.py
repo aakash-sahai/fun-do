@@ -48,8 +48,9 @@ def build_banks(database):
         loaded=None
         metadata.object=detail.object=''
         question.options={'Select question':None}
+        question.value=None
         questions.value=pd.DataFrame(columns=qcols)
-        if version.value is None:
+        if bank.value is None or version.value is None:
             return
         try:
             v=store.get_version(version.value)
@@ -70,6 +71,7 @@ def build_banks(database):
         if updating:
             return
         version.options={'Select version':None}
+        version.value=None
         history.value=pd.DataFrame(columns=vcols)
         if bank.value is not None:
             try:
