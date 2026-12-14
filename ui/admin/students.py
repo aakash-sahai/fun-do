@@ -1,5 +1,7 @@
 """Global student directory, independent of classroom enrollment."""
 import panel as pn
+import pandas as pd
+pn.extension('tabulator')
 from io import BytesIO
 from database.roster_import import parse_roster
 from database.roster_preview import preview_import
@@ -24,6 +26,19 @@ def build_students(database, *, on_change=lambda:None):
     confirm=pn.widgets.Checkbox(name='Confirm roster import')
     commit=pn.widgets.Button(name='Import roster',button_type='success')
     report=pn.pane.Str('',styles={'white-space':'pre-wrap'})
+    columns=['Row','External ID','First name','Last name','Display name','Action','Warnings / Errors']
+    summary=pn.pane.Str('',visible=False)
+    preview_table=pn.widgets.Tabulator(pd.DataFrame(columns=columns),name='Roster preview',
+        disabled=True,show_index=False,visible=False,pagination='local',page_size=15,
+        sizing_mode='stretch_width',layout='fit_data_stretch',
+        formatters={'External ID':{'type':'plaintext'},'First name':{'type':'plaintext'},
+                    'Last name':{'type':'plaintext'},'Display name':{'type':'plaintext'},
+                    'Warnings / Errors':{'type':'plaintext'}})
+    def color_action(value):
+        color={'CREATE':'#dcfce7','ENROLL':'#dbeafe','REACTIVATE':'#fef3c7',
+               'UNCHANGED':'#e5e7eb','ERROR':'#fee2e2'}.get(value,'transparent')
+        return f'background-color: {color}; color: #111827; font-weight: 600'
+    preview_table.style.map(color_action,subset=['Action'])
     refresh_classes=pn.widgets.Button(name='Refresh import classrooms')
     plan=None
     downloads=[pn.widgets.FileDownload(name=f'Download {fmt.upper()} template',
@@ -41,6 +56,10 @@ def build_students(database, *, on_change=lambda:None):
         plan=None
         confirm.value=False
         report.object=''
+        summary.object=''
+        summary.visible=False
+        preview_table.value=pd.DataFrame(columns=columns)
+        preview_table.visible=False
         import_controls()
     def refresh_targets(event=None):
         old=target.value
@@ -58,9 +77,16 @@ def build_students(database, *, on_change=lambda:None):
             if locked:
                 raise RuntimeError('Management changes are locked')
             plan=preview_import(database,target.value,parse_roster(upload.value,filename=upload.filename))
-            report.object='\\n'.join([f'Classroom: {plan.classroom.class_name} | Period {plan.classroom.period}']+
-                [f'Row {r.source.row_number}: {r.source.display_name} | {r.action} | '+ '; '.join(r.warnings+r.errors)
-                 for r in plan.rows])
+            counts={action:sum(r.action==action for r in plan.rows)
+                    for action in ('CREATE','ENROLL','REACTIVATE','UNCHANGED','ERROR')}
+            summary.object=(f'{plan.classroom.class_name} | Period {plan.classroom.period} | '
+                            +' | '.join(f'{action}: {count}' for action,count in counts.items()))
+            preview_table.value=pd.DataFrame([
+                [r.source.row_number,r.source.external_id or '',r.source.first_name or '',
+                 r.source.last_name or '',r.source.display_name,r.action,
+                 '; '.join(r.warnings+r.errors)] for r in plan.rows],columns=columns)
+            preview_table.visible=True
+            summary.visible=True
         except (ValueError,RuntimeError) as exc:
             report.object=str(exc)
         import_controls()
@@ -142,4 +168,4 @@ def build_students(database, *, on_change=lambda:None):
     reload()
     return pn.Column(pn.Row(search,refresh),catalog,details,fields['display_name'],
                      pn.Row(fields['first_name'],fields['last_name']),fields['external_id'],
-                     save,notice,pn.pane.Markdown('## Bulk roster import'),pn.Row(*downloads),target,refresh_classes,upload,preview_button,report,confirm,commit,sizing_mode='stretch_width'),render
+                     save,notice,pn.pane.Markdown('## Bulk roster import'),pn.Row(*downloads),target,refresh_classes,upload,preview_button,summary,preview_table,confirm,commit,report,sizing_mode='stretch_width'),render
