@@ -89,7 +89,7 @@ def build_students(database, *, on_change=lambda:None):
             for e in p.enrollments:
                 action='Consolidate active enrollment' if e.source_active else 'Preserve inactive enrollment'
                 lines.append(f'{e.classroom.class_name} | Period {e.classroom.period}: {action}')
-            merge_report.object='\\n'.join(lines)
+            merge_report.object='\n'.join(lines)
         except (ValueError,RuntimeError) as exc:
             merge_report.object=str(exc)
         merge_controls()
