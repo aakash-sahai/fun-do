@@ -86,3 +86,28 @@ CREATE TRIGGER draft_base_insert BEFORE INSERT ON bank_drafts
 CREATE TRIGGER draft_base_update BEFORE UPDATE ON bank_drafts
  WHEN NEW.base_bank_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM question_banks WHERE bank_id=NEW.base_bank_id AND mode=NEW.mode AND external_bank_id=NEW.external_bank_id)
  BEGIN SELECT RAISE(ABORT,'Draft base identity mismatch'); END;
+
+-- M7.7e.2: archived student identities retain all historical references.
+CREATE TABLE student_merges (
+ source_id INTEGER PRIMARY KEY REFERENCES students(student_id),
+ target_id INTEGER NOT NULL REFERENCES students(student_id),
+ merged_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CHECK(source_id<>target_id)
+);
+CREATE TRIGGER student_merge_guard BEFORE INSERT ON student_merges
+BEGIN
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM game_sessions WHERE status='ACTIVE') THEN RAISE(ABORT,'Management locked') END;
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM student_merges WHERE source_id=NEW.target_id) THEN RAISE(ABORT,'Target already merged') END;
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM class_enrollments WHERE student_id=NEW.source_id AND active=1) THEN RAISE(ABORT,'Source has active enrollments') END;
+END;
+CREATE TRIGGER student_merge_no_update BEFORE UPDATE ON student_merges BEGIN SELECT RAISE(ABORT,'Immutable merge audit'); END;
+CREATE TRIGGER student_merge_no_delete BEFORE DELETE ON student_merges BEGIN SELECT RAISE(ABORT,'Immutable merge audit'); END;
+CREATE TRIGGER merged_enrollment_insert BEFORE INSERT ON class_enrollments
+ WHEN NEW.active=1 AND EXISTS(SELECT 1 FROM student_merges WHERE source_id=NEW.student_id)
+ BEGIN SELECT RAISE(ABORT,'Student is merged'); END;
+CREATE TRIGGER merged_enrollment_update BEFORE UPDATE ON class_enrollments
+ WHEN NEW.active=1 AND EXISTS(SELECT 1 FROM student_merges WHERE source_id=NEW.student_id)
+ BEGIN SELECT RAISE(ABORT,'Student is merged'); END;
+CREATE TRIGGER merged_student_update BEFORE UPDATE ON students
+ WHEN EXISTS(SELECT 1 FROM student_merges WHERE source_id=OLD.student_id)
+ BEGIN SELECT RAISE(ABORT,'Student is merged'); END;
