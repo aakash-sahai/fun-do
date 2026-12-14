@@ -74,8 +74,11 @@ def test_demo_protection(context):
     with pytest.raises(ValueError,match='reserved'):
         r.create_class('Demo','Demo')
     a=r.seed_demo(['Alex','Sam'])
-    with pytest.raises(ValueError,match='reserved'):
-        r.archive_class(a)
+    original=r.roster(a)
+    assert not r.archive_class(a).active
+    assert r.roster(a)==()
+    assert r.restore_class(a).active
+    assert r.roster(a)==original
     with pytest.raises(ValueError,match='reserved'):
         r.edit_class(a,'Other','2')
     assert r.seed_demo(['Other'])==a
