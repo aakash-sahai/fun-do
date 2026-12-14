@@ -109,3 +109,49 @@ def test_merge_reimport_and_chain(context):
     assert plan.can_commit
     assert plan.rows[0].action=='UNCHANGED'
     assert plan.rows[0].student.student_id==c
+
+
+def test_merge_rolls_back_after_audit_insert(context,monkeypatch):
+    from database.repository import UnitOfWork
+    _,db,_=context
+    store=RosterStore(db)
+    a=store.create_class('Rollback A','1')
+    b=store.create_class('Rollback B','2')
+    source=store.create_student('Duplicate',external_id='rollback-id')
+    target=store.create_student('Primary')
+    store.enroll(a,source)
+    store.enroll(b,source)
+    store.enroll(b,target)
+    plan=preview_merge(db,source,target)
+
+    def snapshot():
+        with db.transaction() as tx:
+            m=tx.models
+            return {model.__name__:sorted(
+                [tuple(getattr(row,col.name) for col in model.__table__.columns)
+                 for row in tx.list(model)],key=repr)
+                for model in (m.Student,m.ClassEnrollment,m.StudentMerge)}
+
+    before=snapshot()
+    original=UnitOfWork.add
+    def fail_after_audit(tx,model,**values):
+        record=original(tx,model,**values)
+        if model is tx.models.StudentMerge:
+            assert tx.require(tx.models.Student,source).external_id is None
+            assert tx.require(tx.models.Student,target).external_id=='rollback-id'
+            assert not tx.require(tx.models.ClassEnrollment,(a,source)).active
+            assert tx.require(tx.models.ClassEnrollment,(a,target)).active
+            assert tx.require(tx.models.StudentMerge,source).target_id==target
+            raise RuntimeError('Injected failure after audit insert')
+        return record
+
+    with monkeypatch.context() as patch:
+        patch.setattr(UnitOfWork,'add',fail_after_audit)
+        with pytest.raises(RuntimeError,match='Injected failure after audit insert'):
+            commit_merge(db,plan,confirmed=True)
+    assert snapshot()==before
+    assert preview_merge(db,source,target)==plan
+    commit_merge(db,plan,confirmed=True)
+    assert store.get_student(target).external_id=='rollback-id'
+    assert [s.student_id for s in store.roster(a)]==[target]
+    assert [s.student_id for s in store.roster(b)]==[target]
