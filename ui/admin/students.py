@@ -8,6 +8,7 @@ from database.roster_preview import preview_import
 from database.roster_commit import commit_import
 from database.roster_template import template_bytes
 from database.roster import RosterStore
+from database.student_merge import preview_merge, commit_merge
 
 def build_students(database, *, on_change=lambda:None):
     store=RosterStore(database)
@@ -46,6 +47,69 @@ def build_students(database, *, on_change=lambda:None):
     locked=False
     updating=False
     selected=None
+    merge_source=pn.widgets.Select(name='Duplicate student',options={'Select duplicate':None})
+    merge_target=pn.widgets.Select(name='Primary student',options={'Select primary':None})
+    merge_preview=pn.widgets.Button(name='Preview merge',button_type='primary')
+    merge_confirm=pn.widgets.Checkbox(name='Confirm student merge')
+    merge_apply=pn.widgets.Button(name='Merge students',button_type='danger')
+    merge_report=pn.pane.Str('',styles={'white-space':'pre-wrap'})
+    merge_plan=None
+    def merge_controls():
+        merge_source.disabled=merge_target.disabled=locked
+        merge_preview.disabled=locked or None in (merge_source.value,merge_target.value) or merge_source.value==merge_target.value
+        merge_confirm.disabled=locked or merge_plan is None
+        merge_apply.disabled=merge_confirm.disabled or not merge_confirm.value
+    def invalidate_merge(event=None):
+        nonlocal merge_plan
+        merge_plan=None
+        merge_confirm.value=False
+        merge_report.object=''
+        merge_controls()
+    def refresh_merge():
+        options={f'{s.display_name} [#{s.student_id}] | {s.external_id or "No external ID"}':s.student_id
+                 for s in store.search_students() if not (s.external_id or '').startswith('__demo__:')}
+        for widget,label in ((merge_source,'Select duplicate'),(merge_target,'Select primary')):
+            old=widget.value
+            new={label:None,**options}
+            if widget.options!=new:
+                widget.options=new
+                widget.value=old if old in new.values() else None
+        invalidate_merge()
+    def show_merge(event):
+        nonlocal merge_plan
+        invalidate_merge()
+        try:
+            if locked:
+                raise RuntimeError('Management changes are locked')
+            merge_plan=preview_merge(database,merge_source.value,merge_target.value)
+            p=merge_plan
+            lines=[f'Archive: {p.source.display_name} [#{p.source.student_id}] | External ID: {p.source.external_id or "None"}',
+                   f'Retain: {p.target.display_name} [#{p.target.student_id}] | External ID: {p.target.external_id or p.source.external_id or "None"}',
+                   'Historical game records remain unchanged.']
+            for e in p.enrollments:
+                action='Consolidate active enrollment' if e.source_active else 'Preserve inactive enrollment'
+                lines.append(f'{e.classroom.class_name} | Period {e.classroom.period}: {action}')
+            merge_report.object='\\n'.join(lines)
+        except (ValueError,RuntimeError) as exc:
+            merge_report.object=str(exc)
+        merge_controls()
+    def apply_merge(event):
+        try:
+            if locked:
+                raise RuntimeError('Management changes are locked')
+            p=commit_merge(database,merge_plan,confirmed=merge_confirm.value)
+            invalidate()
+            reload(p.target.student_id)
+            on_change()
+            merge_report.object=f'Merge complete: student #{p.source.student_id} archived under #{p.target.student_id}.'
+        except (ValueError,RuntimeError) as exc:
+            invalidate_merge()
+            merge_report.object=str(exc)
+    merge_source.param.watch(invalidate_merge,'value')
+    merge_target.param.watch(invalidate_merge,'value')
+    merge_confirm.param.watch(lambda event:merge_controls(),'value')
+    merge_preview.on_click(show_merge)
+    merge_apply.on_click(apply_merge)
     def import_controls():
         upload.disabled=locked
         preview_button.disabled=locked or target.value is None or not upload.value
@@ -125,6 +189,7 @@ def build_students(database, *, on_change=lambda:None):
             catalog.options=options
             catalog.value=key if key in options.values() else None
             load()
+            refresh_merge()
         finally:
             updating=False
     def persist(event):
@@ -157,6 +222,7 @@ def build_students(database, *, on_change=lambda:None):
             locked=value
             controls()
             invalidate()
+            invalidate_merge()
     target.param.watch(invalidate,'value')
     upload.param.watch(invalidate,'value')
     confirm.param.watch(lambda event:import_controls(),'value')
@@ -168,4 +234,4 @@ def build_students(database, *, on_change=lambda:None):
     reload()
     return pn.Column(pn.Row(search,refresh),catalog,details,fields['display_name'],
                      pn.Row(fields['first_name'],fields['last_name']),fields['external_id'],
-                     save,notice,pn.pane.Markdown('## Bulk roster import'),pn.Row(*downloads),target,refresh_classes,upload,preview_button,summary,preview_table,confirm,commit,report,sizing_mode='stretch_width'),render
+                     save,notice,pn.pane.Markdown('## Bulk roster import'),pn.Row(*downloads),target,refresh_classes,upload,preview_button,summary,preview_table,confirm,commit,report,pn.pane.Markdown('## Merge students'),merge_target,merge_source,merge_preview,merge_report,merge_confirm,merge_apply,sizing_mode='stretch_width'),render
