@@ -85,6 +85,8 @@ def build_models(engine):
         names.update(BankCatalog='bank_catalog', SessionPreferences='session_preferences',
                      BankItemOrder='bank_item_order', BankDraft='bank_drafts',
                      DraftQuestion='draft_questions', DraftAsset='draft_assets')
+    if version == 4 and 'student_merges' in metadata.tables:
+        names['StudentMerge'] = 'student_merges'
     from types import SimpleNamespace
     classes = {name:type(name,(Base,),{'__table__':metadata.tables[table], '__module__':__name__})
                for name,table in names.items()}
