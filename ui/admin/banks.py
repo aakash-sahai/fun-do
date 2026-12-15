@@ -1,5 +1,6 @@
 """Bank catalog, published version inspection and lifecycle controls."""
 from io import BytesIO
+from ui.admin.bank_drafts import build_drafts
 import panel as pn
 import pandas as pd
 from database.question_banks import QuestionBankStore
@@ -104,6 +105,7 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
             invalidate_import()
         update_import()
         update_controls()
+        render_draft(locked)
 
     def lifecycle(active):
         if locked or selected is None or selected.builtin or not confirm.value:
@@ -176,6 +178,7 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
     def inspect_version(event=None):
         nonlocal loaded
         download.disabled=True
+        refresh_draft_source()
         export_notice.object=''
         loaded=None
         metadata.object=detail.object=''
@@ -187,6 +190,7 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
         try:
             v=store.get_version(version.value)
             loaded=store.loaded_bank(v.bank_id)
+            refresh_draft_source()
             download.disabled=selected is None or selected.builtin
             download.filename='QuestionBank.xlsx' if v.mode=='TRUTH' and not loaded.assets else 'QuestionBank.zip'
             metadata.object='\n'.join([f'{v.name} | {v.mode} | Version {v.bank_version}',
@@ -256,6 +260,7 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
     bank.param.watch(inspect_bank,'value')
     version.param.watch(inspect_version,'value')
     question.param.watch(inspect_question,'value')
+    draft_view,render_draft,refresh_draft_source=build_drafts(store,lambda:version.value)
     reload()
     update_import()
     view=pn.Column(pn.pane.Markdown('## Question Bank Management'),
@@ -265,7 +270,7 @@ def build_banks(database, *, on_change=lambda:None, with_render=False):
         pn.pane.Markdown('### Ordered questions'),questions,question,detail,
         pn.pane.Markdown('### Import question bank'),
         pn.Row(import_mode,upload,preview_button),import_notice,preview_table,
-        pn.Row(import_confirm,publish),
+        pn.Row(import_confirm,publish),draft_view,
         sizing_mode='stretch_width')
 
     return (view,render) if with_render else view
