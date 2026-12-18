@@ -23,15 +23,15 @@ def build_secured_apps(status, auth, connections):
     """Bind each Bokeh document to authenticated server-owned context."""
     import panel as pn
     from bokeh.application.handlers.handler import Handler
-    from panel.io.server import build_applications
+    from bokeh.application import Application
+    from bokeh.application.handlers.function import FunctionHandler
     from fundo.services.auth import AuthenticationError
     from fundo.services.connections import Surface
     from fundo.ui.auth_pages import CLAIM, grant_from_request
     from fundo.ui.shells import admin_shell, live_shell, student_shell
 
     def factory(surface):
-        def view():
-            doc = pn.state.curdoc
+        def view(doc):
             session_context = doc.session_context if doc else None
             claim = session_context.token_payload.get(CLAIM) if session_context else None
             if not isinstance(claim, dict) or claim.get("app") != "/" + surface.value:
@@ -66,7 +66,10 @@ def build_secured_apps(status, auth, connections):
             if surface == Surface.LIVE:
                 return live_shell(status)
             return student_shell(status)
-        return view
+        def modify_document(doc):
+            view(doc).server_doc(doc, title="Fun-Do")
+
+        return modify_document
 
     class RequestClaim(Handler):
         def __init__(self, surface):
@@ -80,10 +83,14 @@ def build_secured_apps(status, auth, connections):
         def modify_document(self, doc):
             pass
 
-    apps = build_applications({surface.value: factory(surface) for surface in Surface}, title="Fun-Do")
-    for surface in Surface:
-        apps["/" + surface.value].add(RequestClaim(surface))
-    return apps
+    # Use Bokeh's public Application API and Panel's public server_doc.
+    # Panel.io.server.build_applications is absent in older Panel releases.
+    return {
+        "/" + surface.value: Application(
+            FunctionHandler(factory(surface)), RequestClaim(surface)
+        )
+        for surface in Surface
+    }
 
 
 def serve(db_path: Path = DEFAULT_DB, port: int = 5006):

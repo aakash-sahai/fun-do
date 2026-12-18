@@ -21,3 +21,13 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest -v
       - run: python -m engine.question_bank_loader data/dare_qb/APPC_Sample_QB.zip
+  fundo-panel-compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt "panel==1.5.5" "bokeh==3.6.3"
+      - run: python -m pytest -v tests/test_fundo_foundation.py tests/test_fundo_auth.py
