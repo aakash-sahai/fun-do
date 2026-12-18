@@ -26,11 +26,14 @@ def _unavailable(message):
     return pn.pane.Markdown(message, sizing_mode="stretch_width")
 
 
-def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None, audit=None, authorize=None):
+def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None, audit=None, authorize=None, registry=None):
     configuration = _unavailable("Display profiles · Audit archive · Settings")
     if authenticated and audit is not None and authorize is not None:
         open_archive = pn.widgets.Button(name="Audit archive", sizing_mode="stretch_width")
         configuration = pn.Column(_unavailable("Display profiles · Settings"), open_archive)
+    if authenticated and registry is not None and authorize is not None:
+        from fundo.ui.module_catalog import build_module_catalog
+        configuration = pn.Column(configuration, build_module_catalog(registry))
     navigation = pn.Accordion(
         ("Planning", _unavailable("Session plans · Classrooms · Content")),
         ("Configuration", configuration),
