@@ -13,7 +13,7 @@ from fundo.services.audit import AuditService, audit_directory
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Fun-Do classroom platform")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("init-db", "seed-demo", "set-admin-password", "serve"):
+    for name in ("init-db", "upgrade-db", "seed-demo", "set-admin-password", "serve"):
         command = commands.add_parser(name)
         command.add_argument("--db", type=Path, default=DEFAULT_DB)
         command.add_argument("--audit-dir", type=Path, help="Folder for JSON Lines audit files; default: sibling <db-name>-audit")
@@ -30,6 +30,14 @@ def main(argv=None):
             if created:
                 audit.record("database.initialized", origin="CLI", after={"initialized": True})
             print(f"Fun-Do database {'created' if created else 'already initialized'}: {args.db}")
+        elif args.command == "upgrade-db":
+            from fundo.database.upgrade import upgrade_database
+            backup = upgrade_database(args.db)
+            if backup:
+                audit.record("database.upgraded", origin="CLI", before={"schema": 1}, after={"schema": 2})
+                print(f"Fun-Do schema upgraded to 2. Backup: {backup}")
+            else:
+                print("Fun-Do database already schema 2.")
         elif args.command == "seed-demo":
             from fundo.database.demo import seed_demo
             db = Database(args.db)

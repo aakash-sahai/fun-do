@@ -44,7 +44,15 @@ class Student(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     display_name: Mapped[str] = mapped_column(String(200))
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
-    __table_args__ = (CheckConstraint("length(trim(display_name)) > 0"),)
+    first_name: Mapped[str | None] = mapped_column(String(200))
+    last_name: Mapped[str | None] = mapped_column(String(200))
+    external_id: Mapped[str | None] = mapped_column(String(200))
+    merged_into_id: Mapped[str | None] = mapped_column(ForeignKey("student.id"))
+    __table_args__ = (
+        CheckConstraint("length(trim(display_name)) > 0"),
+        CheckConstraint("merged_into_id IS NULL OR (archived = 1 AND merged_into_id <> id)"),
+        Index("uq_student_external_id", "external_id", unique=True),
+    )
 
 
 class Classroom(Base):
