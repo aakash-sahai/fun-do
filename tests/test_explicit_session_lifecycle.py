@@ -7,7 +7,7 @@ from database.roster import RosterStore
 from engine.session_controller import SessionController
 from engine.question_bank_loader import load_bank
 from test_bank_catalog import context, DARE
-from test_selected_startup import setup
+from test_selected_startup import prepare_selected_class
 from test_roster_import_lifecycle import historical_rows
 
 def idle(db):
@@ -21,7 +21,7 @@ def test_empty_then_recover_then_switch(context):
     before=path.read_bytes()
     with pytest.raises(InvalidSessionSelection): c.start_selected()
     assert path.read_bytes()==before
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     c.start_selected()
     sid=c.session_id
     c.configure(8)

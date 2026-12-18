@@ -7,12 +7,12 @@ from database.sessions import SessionStore
 from engine.question_bank_loader import load_bank
 from test_bank_catalog import context, DARE
 from test_bank_lifecycle import controller
-from test_selected_startup import setup
+from test_selected_startup import prepare_selected_class
 from test_roster_import_lifecycle import historical_rows
 
 def test_switch_classes(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     c=controller(db,load_selected(db))
     c.start_selected()
     c.configure(8)
@@ -37,7 +37,7 @@ def test_switch_classes(context):
 
 def test_pending_and_active_lock(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     data=load_selected(db)
     c=controller(db,data)
     c.start_selected()
@@ -50,7 +50,7 @@ def test_pending_and_active_lock(context):
 
 def test_stale_content_rejected(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     data=load_selected(db)
     c=controller(db,data)
     loaded=load_bank(DARE)
@@ -63,7 +63,7 @@ def test_stale_content_rejected(context):
 
 def test_failed_start_preserves_context(context,monkeypatch):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     data=load_selected(db)
     c=controller(db,data)
     state=c.state

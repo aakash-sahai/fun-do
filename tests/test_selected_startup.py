@@ -7,7 +7,7 @@ from engine.question_bank_loader import load_bank
 from test_bank_catalog import context, DARE
 from test_bank_lifecycle import controller
 
-def setup(db,banks):
+def prepare_selected_class(db,banks):
     roster=RosterStore(db)
     cid=roster.create_class('Math','2')
     ids=tuple(roster.create_student(n) for n in ('A','B','C'))
@@ -27,7 +27,7 @@ def test_unset_no_seed(context):
 
 def test_selected_roster(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     RosterStore(db).deactivate_enrollment(p.class_id,ids[-1])
     before=path.read_bytes()
     data=load_selected(db)
@@ -39,7 +39,7 @@ def test_selected_roster(context):
 @pytest.mark.parametrize('kind',['class','bank','roster','mode','missing'])
 def test_invalid_selection(context,kind):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     if kind=='class': RosterStore(db).archive_class(p.class_id)
     elif kind=='bank': banks.archive_bank(p.dare_external_id,'DARE')
     elif kind=='roster':
@@ -53,7 +53,7 @@ def test_invalid_selection(context,kind):
 
 def test_latest_version(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     data=load_selected(db)
     c=controller(db,data)
     c.start('Math','2')
@@ -67,7 +67,7 @@ def test_latest_version(context):
 
 def test_explicit_selection_does_not_save(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     roster=RosterStore(db)
     cid=roster.create_class('Other','3')
     for i in ids: roster.enroll(cid,i)

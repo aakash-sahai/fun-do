@@ -4,7 +4,7 @@ from database.roster import RosterStore
 from ui.admin.students import build_students
 from test_bank_catalog import context
 
-def setup(db):
+def build_import_controls(db):
     store=RosterStore(db)
     cid=store.create_class('Import test','4')
     changes=[]
@@ -20,7 +20,7 @@ def upload(w,raw):
 
 def test_preview_confirm_commit_and_reimport(context):
     _,db,_=context
-    store,cid,changes,w,render=setup(db)
+    store,cid,changes,w,render=build_import_controls(db)
     raw=b'external_id,display_name\n001,Alex\n002,Jordan'
     upload(w,raw)
     table=w['Roster preview']
@@ -39,7 +39,7 @@ def test_preview_confirm_commit_and_reimport(context):
 
 def test_preview_invalidation_and_lock(context):
     _,db,_=context
-    store,cid,changes,w,render=setup(db)
+    store,cid,changes,w,render=build_import_controls(db)
     upload(w,b'external_id,display_name\n001,Alex')
     w['Confirm roster import'].value=True
     render(True)
@@ -58,7 +58,7 @@ def test_preview_invalidation_and_lock(context):
 
 def test_invalid_upload_cannot_commit(context):
     _,db,_=context
-    store,cid,changes,w,render=setup(db)
+    store,cid,changes,w,render=build_import_controls(db)
     upload(w,b'external_id,display_name\n001,Alex\n001,Jordan')
     assert not w['Roster preview'].visible
     assert w['Confirm roster import'].disabled
