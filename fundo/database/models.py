@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
-    JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, String,
+    JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, LargeBinary, String,
     Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -179,4 +179,58 @@ class ActivityExecution(Base):
         json_object("state_json"),
         Index("uq_active_activity", "session_id", unique=True,
               sqlite_where=text("state = 'ACTIVE'")),
+    )
+
+
+class ChallengeBank(Base):
+    __tablename__ = "challenge_bank"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(200))
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    __table_args__ = (CheckConstraint("length(trim(name)) > 0"), CheckConstraint("revision >= 0"))
+
+
+class BankVersion(Base):
+    __tablename__ = "bank_version"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    bank_id: Mapped[str] = mapped_column(ForeignKey("challenge_bank.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(12), default="DRAFT")
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(String(40), default=utc_now)
+    published_at: Mapped[str | None] = mapped_column(String(40))
+    __table_args__ = (
+        UniqueConstraint("bank_id", "number"),
+        CheckConstraint("number >= 1 AND revision >= 0"),
+        CheckConstraint("state IN ('DRAFT','PUBLISHED')"),
+        CheckConstraint("active = 0 OR state = 'PUBLISHED'"),
+        Index("uq_bank_draft", "bank_id", unique=True, sqlite_where=text("state = 'DRAFT'")),
+        Index("uq_bank_active", "bank_id", unique=True, sqlite_where=text("active = 1")),
+    )
+
+
+class ContentAsset(Base):
+    """Immutable, content-addressed local raster bytes. No publicly served path."""
+    __tablename__ = "content_asset"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    media_type: Mapped[str] = mapped_column(String(20))
+    __table_args__ = (CheckConstraint("media_type = 'image/png'"),)
+
+
+class ChallengeItem(Base):
+    __tablename__ = "challenge_item"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    version_id: Mapped[str] = mapped_column(ForeignKey("bank_version.id"))
+    position: Mapped[int] = mapped_column(Integer)
+    subject: Mapped[str] = mapped_column(String(80))
+    type_key: Mapped[str] = mapped_column(String(80))
+    type_version: Mapped[str] = mapped_column(String(40))
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON)
+    __table_args__ = (
+        UniqueConstraint("version_id", "position"), CheckConstraint("position >= 1"),
+        json_object("metadata_json"), json_object("payload_json"),
     )

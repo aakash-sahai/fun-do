@@ -256,3 +256,7 @@ venv/
 
 # Fun-Do external audit records
 *.jsonl
+
+*.db.v3.bak
+*.sqlite.v3.bak
+*.sqlite3.v3.bak

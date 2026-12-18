@@ -9,7 +9,7 @@ from sqlalchemy.dialects.sqlite import dialect
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from fundo.database.models import Base, Classroom, Credential, Enrollment, PlanRevision, Principal, SessionExecution, SessionPlan, Student
-from fundo.database.store import APPLICATION_ID, Database, DatabaseError, initialize_database, verify_database
+from fundo.database.store import APPLICATION_ID, SCHEMA_VERSION, Database, DatabaseError, initialize_database, verify_database
 from fundo.database.upgrade import upgrade_database
 from fundo.services.audit import AuditService
 from fundo.services.auth import AuthService, AuthenticationError, hash_password, set_admin_password
@@ -45,7 +45,10 @@ def _v1(path):
     """Build the accepted v1 table/index layout (student had three columns)."""
     with sqlite3.connect(path) as conn:
         conn.execute("PRAGMA foreign_keys=ON")
+        from fundo.database.content_constraints import CONTENT_TABLES
         for table in Base.metadata.sorted_tables:
+            if table.name in CONTENT_TABLES:
+                continue
             if table.name == "student":
                 conn.execute("CREATE TABLE student (id VARCHAR(36) PRIMARY KEY NOT NULL, "
                              "display_name VARCHAR(200) NOT NULL, archived BOOLEAN NOT NULL, "
@@ -69,7 +72,7 @@ def test_explicit_upgrade_keeps_records_and_auth(tmp_path):
     with pytest.raises(DatabaseError, match="upgrade-db"):
         Database(path)
     backup = upgrade_database(path)
-    assert backup.is_file() and verify_database(path) == 2
+    assert backup.is_file() and verify_database(path) == SCHEMA_VERSION
     with sqlite3.connect(backup) as con:
         assert con.execute("PRAGMA user_version").fetchone()[0] == 1
         assert con.execute("SELECT display_name FROM student").fetchone() == ("Historical Student",)

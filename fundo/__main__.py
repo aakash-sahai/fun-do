@@ -32,12 +32,13 @@ def main(argv=None):
             print(f"Fun-Do database {'created' if created else 'already initialized'}: {args.db}")
         elif args.command == "upgrade-db":
             from fundo.database.upgrade import upgrade_database
+            from fundo.database.store import SCHEMA_VERSION
             backup = upgrade_database(args.db)
             if backup:
-                audit.record("database.upgraded", origin="CLI", before={"schema": 1}, after={"schema": 2})
-                print(f"Fun-Do schema upgraded to 2. Backup: {backup}")
+                audit.record("database.upgraded", origin="CLI", before={"schema": int(backup.name.rsplit(".v", 1)[1].split(".")[0])}, after={"schema": SCHEMA_VERSION})
+                print(f"Fun-Do schema upgraded to {SCHEMA_VERSION}. Backup: {backup}")
             else:
-                print("Fun-Do database already schema 2.")
+                print(f"Fun-Do database already schema {SCHEMA_VERSION}.")
         elif args.command == "seed-demo":
             from fundo.database.demo import seed_demo
             db = Database(args.db)

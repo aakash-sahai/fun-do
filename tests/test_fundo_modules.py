@@ -222,7 +222,7 @@ def test_module_failure_does_not_mutate_original(registry):
         assert old.data["count"] == 0
 
 
-def test_empty_registry_is_production_default(tmp_path):
+def test_empty_registry_without_registrars(tmp_path):
     path = tmp_path / "db.sqlite"
     initialize_database(path)
     db = Database(path)
