@@ -19,7 +19,7 @@ def build_routes(db_path: Path):
     }
 
 
-def build_secured_apps(status, auth, connections):
+def build_secured_apps(status, auth, connections, audit=None):
     """Bind each Bokeh document to authenticated server-owned context."""
     import panel as pn
     from bokeh.application.handlers.handler import Handler
@@ -51,12 +51,24 @@ def build_secured_apps(status, auth, connections):
                 # These shell operations are read-only. Every future privileged
                 # command must use this same authorization boundary.
                 connections.require_admin(connection.id)
-                shell = admin_shell(status, authenticated=True, connection_id=connection.id)
-                result = pn.Column(shell, sizing_mode="stretch_width")
+                authorize = lambda: connections.require_admin(connection.id)
+                shell = admin_shell(status, authenticated=True, connection_id=connection.id, audit=audit, authorize=authorize)
+                audit_notice = pn.pane.Markdown("", sizing_mode="stretch_width", visible=False,
+                                                styles={"background": "#fff3d4", "color": "#684500", "padding": "8px"})
+                result = pn.Column(audit_notice, shell, sizing_mode="stretch_width")
+
+                def check_audit_health():
+                    count = audit.failure_count if audit is not None else 0
+                    audit_notice.visible = bool(count)
+                    audit_notice.object = (f"**Audit warning:** {count} record(s) could not be appended. "
+                                           "Classroom operation continues. Check the configured audit folder." if count else "")
+
+                check_audit_health()
 
                 def check_access():
                     try:
                         connections.require_admin(connection.id)
+                        check_audit_health()
                     except AuthenticationError:
                         result.objects = [pn.pane.Markdown("## Admin access ended. [Sign in again](/login).")]
                         doc.remove_periodic_callback(callback)
@@ -93,21 +105,23 @@ def build_secured_apps(status, auth, connections):
     }
 
 
-def serve(db_path: Path = DEFAULT_DB, port: int = 5006):
+def serve(db_path: Path = DEFAULT_DB, port: int = 5006, *, audit_dir=None):
     status = get_foundation_status(db_path)
     from fundo.services.auth import AuthService
+    from fundo.services.audit import AuditService, audit_directory
     from fundo.services.connections import ConnectionRegistry
     from fundo.ui.auth_pages import COOKIE, make_auth_provider
     import panel as pn
 
     db = Database(db_path)
     try:
-        auth = AuthService(db)
+        audit = AuditService(audit_directory(db_path, audit_dir))
+        auth = AuthService(db, audit=audit)
         if not auth.is_configured():
             raise DatabaseError("Teacher password not configured. Run set-admin-password first.")
         connections = ConnectionRegistry(auth)
         pn.extension()
-        apps = build_secured_apps(status, auth, connections)
+        apps = build_secured_apps(status, auth, connections, audit)
         # Localhost-only until LAN security and connectivity acceptance.
         pn.serve(
             apps, address="127.0.0.1", port=port, show=False,

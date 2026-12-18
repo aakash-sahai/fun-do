@@ -66,7 +66,7 @@ def make_auth_provider(auth: AuthService, port: int):
                 return
             previous = grant_from_request(auth, self.request)
             if previous:
-                auth.revoke(previous.id)
+                auth.revoke(previous.id, reason="relogin")
             self.set_cookie(COOKIE, token, httponly=True, samesite="Strict", path="/")
             self.redirect("/admin", status=303)
 
@@ -82,7 +82,7 @@ def make_auth_provider(auth: AuthService, port: int):
         def post(self):
             grant = grant_from_request(auth, self.request)
             if grant:
-                auth.revoke(grant.id)
+                auth.revoke(grant.id, reason="logout")
             self.clear_cookie(COOKIE, path="/")
             self.redirect("/login", status=303)
 

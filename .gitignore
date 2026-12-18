@@ -253,3 +253,6 @@ venv/
 *.sqlite.v2.bak
 *.sqlite3.v1.bak
 *.sqlite3.v2.bak
+
+# Fun-Do external audit records
+*.jsonl
