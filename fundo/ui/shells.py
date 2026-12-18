@@ -26,7 +26,7 @@ def _unavailable(message):
     return pn.pane.Markdown(message, sizing_mode="stretch_width")
 
 
-def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None, audit=None, authorize=None, registry=None):
+def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None, audit=None, authorize=None, registry=None, roster=None):
     configuration = _unavailable("Display profiles · Audit archive · Settings")
     if authenticated and audit is not None and authorize is not None:
         open_archive = pn.widgets.Button(name="Audit archive", sizing_mode="stretch_width")
@@ -34,8 +34,12 @@ def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=
     if authenticated and registry is not None and authorize is not None:
         from fundo.ui.module_catalog import build_module_catalog
         configuration = pn.Column(configuration, build_module_catalog(registry))
+    planning = _unavailable("Session plans · Classrooms · Content")
+    if authenticated and roster is not None and authorize is not None:
+        open_roster = pn.widgets.Button(name="Roster management", sizing_mode="stretch_width")
+        planning = pn.Column(_unavailable("Session plans · Content"), open_roster)
     navigation = pn.Accordion(
-        ("Planning", _unavailable("Session plans · Classrooms · Content")),
+        ("Planning", planning),
         ("Configuration", configuration),
         active=[],
         width=245,
@@ -72,6 +76,27 @@ def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=
 
         open_archive.on_click(show_archive)
         back.on_click(show_classroom)
+    if authenticated and roster is not None and authorize is not None:
+        from fundo.ui.roster import build_roster_panel
+        from fundo.services.auth import AuthenticationError
+        roster_back = pn.widgets.Button(name="Back to classroom", width=175)
+
+        def show_roster(event):
+            try:
+                authorize()
+                main.objects = [roster_back, build_roster_panel(roster, connection_id)]
+            except AuthenticationError:
+                main.objects = [pn.pane.Markdown("**Admin access ended.**")]
+
+        def exit_roster(event):
+            try:
+                authorize()
+                main.objects = [tabs]
+            except AuthenticationError:
+                main.objects = [pn.pane.Markdown("**Admin access ended.**")]
+
+        open_roster.on_click(show_roster)
+        roster_back.on_click(exit_roster)
     return pn.Column(
         _header("Admin"), _status(status),
         pn.pane.Markdown(

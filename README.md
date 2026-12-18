@@ -1,6 +1,6 @@
 # Fun-Do (M8 development)
 
-The new Fun-Do runtime is being built separately from the accepted Truth or Dare application. For current M8.2a setup and acceptance, see [Module contracts and registry](docs/M8.2a_Module_Contracts.md). M8.1 is accepted: [foundation](docs/M8.1a_Foundation.md), [authentication and connections](docs/M8.1b_Authentication_and_Connections.md), and [JSON Lines audit archives](docs/M8.1c_Audit_JSONL.md). The instructions below describe the unchanged legacy runtime; do not use the Fun-Do database with it.
+The new Fun-Do runtime is being built separately from the accepted Truth or Dare application. For current M8.2b setup and acceptance, see [Roster management](docs/M8.2b_Roster_Management.md). The [M8.2a module contracts](docs/M8.2a_Module_Contracts.md) are accepted. M8.1 is accepted: [foundation](docs/M8.1a_Foundation.md), [authentication and connections](docs/M8.1b_Authentication_and_Connections.md), and [JSON Lines audit archives](docs/M8.1c_Audit_JSONL.md). The instructions below describe the unchanged legacy runtime; do not use the Fun-Do database with it.
 
 ---
 
