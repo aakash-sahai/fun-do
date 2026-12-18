@@ -1,6 +1,6 @@
 from ui.admin.session_setup import build_session_setup
 from test_bank_catalog import context
-from test_selected_startup import setup
+from test_selected_startup import prepare_selected_class
 from database.session_preferences import SessionPreferencesStore
 
 def test_setup_unset(context):
@@ -13,7 +13,7 @@ def test_setup_unset(context):
 
 def test_setup_saved_and_locked(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     view,proposed,render=build_session_setup(db)
     render(False)
     assert proposed()==p

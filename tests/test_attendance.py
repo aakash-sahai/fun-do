@@ -10,14 +10,14 @@ class FixedRandom:
     def randrange(self, n): return self.index % n
     def choice(self, seq): return seq[0]
 
-def setup(index=0):
+def make_attendance_controller(index=0):
     pending=[]
     c=SessionController(Randomizer(STUDENTS,TRUTH,DARE,rng=FixedRandom(index)),lambda d,f:pending.append(f))
     c.start('APPC','4')
     return c,pending
 
 def test_empty_attendance():
-    c,_=setup(); c.set_present(())
+    c,_=make_attendance_controller(); c.set_present(())
     assert c.state.wheel_labels == ('Ghost','Ghost')
     with pytest.raises(ValueError): c.spin()
     assert c.state.phase == Phase.READY
@@ -25,7 +25,7 @@ def test_empty_attendance():
 
 @pytest.mark.parametrize('index',[0,1])
 def test_single_student(index):
-    c,p=setup(index); c.set_present((STUDENTS[0],)); c.spin()
+    c,p=make_attendance_controller(index); c.set_present((STUDENTS[0],)); c.spin()
     assert c.state.selection.is_ghost == bool(index)
     assert c.state.round_labels == (STUDENTS[0],'Ghost')
     p.pop()(); c.end_response()
@@ -36,7 +36,7 @@ def test_single_student(index):
     assert sum(row[3] for row in leaderboard_rows(c.state)) == (0 if index else 1)
 
 def test_frozen_wheel_and_return():
-    c,p=setup(); c.spin(); selection=c.state.selection
+    c,p=make_attendance_controller(); c.spin(); selection=c.state.selection
     c.set_present((STUDENTS[-1],)); assert c.state.round_labels==tuple(STUDENTS)
     assert c.state.selection is selection
     p.pop()(); c.end_response(); c.abort(); c.advance()
@@ -45,16 +45,16 @@ def test_frozen_wheel_and_return():
     assert dict(c.state.scores)[selection.student]==0
 
 def test_abort_stale_callback():
-    c,p=setup(); c.spin(); old=p.pop(); c.abort(); c.advance(); c.spin(); old()
+    c,p=make_attendance_controller(); c.spin(); old=p.pop(); c.abort(); c.advance(); c.spin(); old()
     assert c.state.phase==Phase.SPINNING
     p.pop()(); assert c.state.phase==Phase.QUESTION_REVEALED
 
 @pytest.mark.parametrize('bad',[('unknown',),(STUDENTS[0],STUDENTS[0])])
 def test_invalid_attendance(bad):
-    c,_=setup()
+    c,_=make_attendance_controller()
     with pytest.raises(ValueError): c.set_present(bad)
     assert c.state.present==tuple(STUDENTS)
 
 def test_reset():
-    c,_=setup(); c.set_present(()); c.end(); c.start('Other','5')
+    c,_=make_attendance_controller(); c.set_present(()); c.end(); c.start('Other','5')
     assert c.state.present==tuple(STUDENTS)

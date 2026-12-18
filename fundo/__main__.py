@@ -1,18 +1,22 @@
-"""Run from the repository root: python -m fundo {init-db,seed-demo,serve}."""
+"""Run from the repository root: python -m fundo {init-db,seed-demo,set-admin-password,serve}."""
 
 import argparse
+from getpass import getpass
 from pathlib import Path
 import sys
 
 from fundo.database.store import DEFAULT_DB, Database, DatabaseError, initialize_database
+from fundo.services.auth import AuthenticationError, set_admin_password
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Fun-Do classroom platform")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("init-db", "seed-demo", "serve"):
+    for name in ("init-db", "seed-demo", "set-admin-password", "serve"):
         command = commands.add_parser(name)
         command.add_argument("--db", type=Path, default=DEFAULT_DB)
+        if name == "set-admin-password":
+            command.add_argument("--reset", action="store_true", help="Explicitly replace an existing password")
         if name == "serve":
             command.add_argument("--port", type=int, default=5006)
     args = parser.parse_args(argv)
@@ -28,12 +32,22 @@ def main(argv=None):
             finally:
                 db.close()
             print("Synthetic demo classroom created." if inserted else "Demo already exists; unchanged.")
+        elif args.command == "set-admin-password":
+            db = Database(args.db)
+            try:
+                password = getpass("Admin password: ")
+                if password != getpass("Confirm admin password: "):
+                    raise AuthenticationError("Passwords do not match.")
+                set_admin_password(db, password, reset=args.reset)
+            finally:
+                db.close()
+            print("Teacher password configured." if not args.reset else "Teacher password replaced.")
         else:
             from fundo.app import serve
             if not 1 <= args.port <= 65535:
                 parser.error("--port must be between 1 and 65535")
             serve(args.db, args.port)
-    except (DatabaseError, OSError) as exc:
+    except (DatabaseError, AuthenticationError, ValueError, OSError) as exc:
         print(f"Fun-Do startup failed: {exc}", file=sys.stderr)
         return 1
     return 0

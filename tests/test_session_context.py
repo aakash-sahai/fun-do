@@ -1,12 +1,12 @@
 from ui.admin.session_context import session_bank_labels
 from test_bank_catalog import context
-from test_selected_startup import setup
+from test_selected_startup import prepare_selected_class
 from database.startup import load_selected
 from test_bank_lifecycle import controller
 
 def test_exact_session_labels(context):
     path,db,banks=context
-    p,ids,key=setup(db,banks)
+    p,ids,key=prepare_selected_class(db,banks)
     data=load_selected(db)
     c=controller(db,data)
     c.start_selected()

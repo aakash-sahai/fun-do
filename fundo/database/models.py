@@ -80,7 +80,7 @@ class Principal(Base):
 
 
 class Credential(Base):
-    """Storage only; password setup/verification are intentionally not implemented."""
+    """Versioned salted password-hash storage for authenticated principals."""
     __tablename__ = "credential"
     principal_id: Mapped[str] = mapped_column(ForeignKey("principal.id"), primary_key=True)
     password_hash: Mapped[str] = mapped_column(Text)
