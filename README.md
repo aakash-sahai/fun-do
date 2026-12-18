@@ -1,3 +1,9 @@
+# Fun-Do (M8 development)
+
+The new Fun-Do runtime is being built separately from the accepted Truth or Dare application. For M8.1a setup, fresh database commands, and smoke acceptance, see [Fun-Do foundation](docs/M8.1a_Foundation.md). The instructions below describe the unchanged legacy runtime; do not use the Fun-Do database with it.
+
+---
+
 # Math Truth or Dare — v0.6.0
 
 See [M6 release notes](docs/M6_Release_Notes.md) and [database design history](docs/M6_Database_Design.md). Release v0.6.0.
