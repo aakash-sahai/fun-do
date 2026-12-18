@@ -1,0 +1,66 @@
+"""Minimal role-specific UI shells for M8.1a, not an authenticated deployment."""
+
+import panel as pn
+
+from fundo import MILESTONE
+from fundo.services.foundation import FoundationStatus
+
+
+def _header(name):
+    return pn.pane.Markdown(
+        f"# Fun-Do · {name}",
+        styles={"background": "#142d50", "color": "white", "padding": "8px 18px"},
+        sizing_mode="stretch_width",
+    )
+
+
+def _status(status):
+    return pn.pane.Markdown(
+        f"**Foundation ready** · SQLite schema {status.schema_version} · {MILESTONE}",
+        styles={"color": "#14603b"},
+        sizing_mode="stretch_width",
+    )
+
+
+def _unavailable(message):
+    return pn.pane.Markdown(message, sizing_mode="stretch_width")
+
+
+def admin_shell(status: FoundationStatus):
+    navigation = pn.Accordion(
+        ("Planning", _unavailable("Session plans · Classrooms · Content")),
+        ("Configuration", _unavailable("Display profiles · Audit archive · Settings")),
+        active=[],
+        width=245,
+    )
+    tabs = pn.Tabs(
+        ("Session", _unavailable("No classroom session is running.")),
+        ("Participants", _unavailable("Participant management is not enabled yet.")),
+        ("Activity", _unavailable("Activity modules will register their own controls.")),
+        ("Results", _unavailable("No session results available.")),
+        dynamic=True,
+        sizing_mode="stretch_width",
+    )
+    return pn.Column(
+        _header("Admin"), _status(status),
+        pn.pane.Markdown("Local development shell — no authentication or classroom controls yet."),
+        pn.Row(navigation, tabs, sizing_mode="stretch_width"),
+        pn.pane.Markdown("[Open Live](/live) · [Open Student](/student)"),
+        sizing_mode="stretch_width",
+    )
+
+
+def live_shell(status: FoundationStatus):
+    return pn.Column(
+        _header("Live"), _status(status),
+        pn.pane.Markdown("## Waiting for a classroom session"),
+        sizing_mode="stretch_width",
+    )
+
+
+def student_shell(status: FoundationStatus):
+    return pn.Column(
+        _header("Student"), _status(status),
+        pn.pane.Markdown("## Student access is not enabled yet"),
+        sizing_mode="stretch_width",
+    )
