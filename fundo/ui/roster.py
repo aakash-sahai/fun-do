@@ -113,14 +113,15 @@ class RosterPanel:
         self.class_choice.param.watch(lambda _: self.load_class(), "value")
         self.class_show_archived.param.watch(lambda _: self.run(self.update_class_options), "value")
         self.class_save = self.bind(_button("Save changes"), self.save_class)
-        self.class_archive = self.bind(_button("Archive / restore", "danger"), self.archive_class)
+        self.class_archive = self.bind(_button("Archive classroom", "danger"), lambda: self.archive_class(True))
+        self.class_restore = self.bind(_button("Restore classroom", "success"), lambda: self.archive_class(False))
         create = self.bind(_button("Create classroom"), self.create_class)
         return pn.Row(
             pn.Column(pn.pane.Markdown("### Create classroom"), self.new_class_name, self.new_class_period, create,
                       sizing_mode="stretch_width"),
             pn.Column(pn.pane.Markdown("### Manage classrooms"), self.class_show_archived, self.class_choice,
                       self.class_name, self.class_period, self.class_confirm,
-                      pn.Row(self.class_save, self.class_archive), sizing_mode="stretch_width"),
+                      pn.Row(self.class_save, self.class_archive, self.class_restore), sizing_mode="stretch_width"),
             sizing_mode="stretch_width")
 
     def update_class_options(self):
@@ -134,8 +135,10 @@ class RosterPanel:
         self.class_name.value, self.class_period.value = (r.name, r.period) if r else ("", "")
         self.class_confirm.value = False
         self.class_save.disabled = r is None or r.archived
-        self.class_archive.disabled = r is None
-        self.class_archive.name = "Restore classroom" if r and r.archived else "Archive classroom"
+        self.class_archive.visible = r is None or not r.archived
+        self.class_archive.disabled = r is None or r.archived
+        self.class_restore.visible = bool(r and r.archived)
+        self.class_restore.disabled = not bool(r and r.archived)
 
     def create_class(self):
         result = self.service.create_classroom(self.cid, self.new_class_name.value, self.new_class_period.value)
@@ -150,11 +153,13 @@ class RosterPanel:
         self.service.edit_classroom(self.cid, r, self.class_name.value, self.class_period.value)
         self.success("Classroom saved.")
 
-    def archive_class(self):
+    def archive_class(self, archived):
         r = self.classes.get(self.class_choice.value)
         if not r or not self.class_confirm.value:
             raise ValueError("Select a classroom and confirm archive / restore.")
-        self.service.set_classroom_archived(self.cid, r, not r.archived)
+        if r.archived == archived:
+            raise ValueError("Classroom already has the requested archive status.")
+        self.service.set_classroom_archived(self.cid, r, archived)
         self.success("Classroom archive status updated.")
 
     # Student directory
@@ -169,7 +174,8 @@ class RosterPanel:
         self.student_confirm = pn.widgets.Checkbox(name="Confirm archive / restore")
         self.student_details = pn.pane.Str("")
         self.student_save = self.bind(_button("Save changes"), self.save_student)
-        self.student_archive = self.bind(_button("Archive / restore", "danger"), self.archive_student)
+        self.student_archive = self.bind(_button("Archive student", "danger"), lambda: self.archive_student(True))
+        self.student_restore = self.bind(_button("Restore student", "success"), lambda: self.archive_student(False))
         self.student_choice.param.watch(lambda _: self.load_student(), "value")
         for widget in (self.student_search, self.student_show_archived):
             widget.param.watch(lambda _: self.run(self.update_student_options), "value")
@@ -178,7 +184,7 @@ class RosterPanel:
                       self.bind(_button("Create student"), self.create_student), sizing_mode="stretch_width"),
             pn.Column(pn.pane.Markdown("### Manage students"), self.student_search, self.student_show_archived,
                       self.student_choice, *self.student_fields.values(), self.student_details, self.student_confirm,
-                      pn.Row(self.student_save, self.student_archive), sizing_mode="stretch_width"),
+                      pn.Row(self.student_save, self.student_archive, self.student_restore), sizing_mode="stretch_width"),
             sizing_mode="stretch_width")
 
     def update_student_options(self):
@@ -195,8 +201,10 @@ class RosterPanel:
             widget.value = (getattr(r, key) or "") if r else ""
         self.student_confirm.value = False
         self.student_save.disabled = r is None or r.archived
-        self.student_archive.disabled = r is None or bool(r.merged_into_id)
-        self.student_archive.name = "Restore student" if r and r.archived else "Archive student"
+        self.student_archive.visible = r is None or not r.archived
+        self.student_archive.disabled = r is None or r.archived
+        self.student_restore.visible = bool(r and r.archived and not r.merged_into_id)
+        self.student_restore.disabled = not self.student_restore.visible
         target = self.students.get(r.merged_into_id) if r and r.merged_into_id else None
         self.student_details.object = (f"Merged into: {target.display_name if target else r.merged_into_id}"
                                        if r and r.merged_into_id else "")
@@ -216,11 +224,13 @@ class RosterPanel:
         self.service.edit_student(self.cid, r, **{k: w.value for k, w in self.student_fields.items()})
         self.success("Student saved.")
 
-    def archive_student(self):
+    def archive_student(self, archived):
         r = self.students.get(self.student_choice.value)
         if not r or not self.student_confirm.value:
             raise ValueError("Select a student and confirm archive / restore.")
-        self.service.set_student_archived(self.cid, r, not r.archived)
+        if r.archived == archived or r.merged_into_id:
+            raise ValueError("Student already has the requested status or is merged.")
+        self.service.set_student_archived(self.cid, r, archived)
         self.success("Student archive status updated. Restore does not reactivate enrollment.")
 
     # Enrollment

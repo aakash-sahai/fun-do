@@ -393,3 +393,38 @@ def test_ui_import_preview_invalidated(runtime):
     ui.import_confirm.value = True
     ui.commit_import()
     assert svc.snapshot(cid).students[0].display_name == "Different"
+
+
+def test_fixed_archive_restore_buttons(runtime):
+    """Panel 1.5/Param 2.5 makes name immutable; visibility and actions can change."""
+    _, svc, cid, _, _, _ = runtime
+    c = svc.create_classroom(cid, "Math")
+    s = svc.create_student(cid, "Alex")
+    ui = RosterPanel(svc, cid)
+    for record, prefix, directory in ((c, "class", "classrooms"), (s, "student", "students")):
+        choice = getattr(ui, prefix + "_choice")
+        show_archived = getattr(ui, prefix + "_show_archived")
+        confirm = getattr(ui, prefix + "_confirm")
+        archive = getattr(ui, prefix + "_archive")
+        restore = getattr(ui, prefix + "_restore")
+        assert archive.visible and not archive.disabled
+        assert not restore.visible and restore.disabled
+        choice.value = record.id
+        # Confirmation is required and an invisible restore cannot toggle active state.
+        archive.clicks += 1
+        assert not getattr(svc.snapshot(cid), directory)[0].archived
+        confirm.value = True
+        restore.clicks += 1
+        assert not getattr(svc.snapshot(cid), directory)[0].archived
+        archive.clicks += 1
+        assert getattr(svc.snapshot(cid), directory)[0].archived
+        show_archived.value = True
+        choice.value = record.id
+        assert not archive.visible and archive.disabled
+        assert restore.visible and not restore.disabled
+        confirm.value = True
+        archive.clicks += 1
+        assert getattr(svc.snapshot(cid), directory)[0].archived
+        restore.clicks += 1
+        assert not getattr(svc.snapshot(cid), directory)[0].archived
+        assert archive.visible and not restore.visible
