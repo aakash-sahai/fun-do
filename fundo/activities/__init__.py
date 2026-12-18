@@ -1,1 +1,1 @@
-"""Independent activity modules. Registry and contracts arrive in M8.2."""
+"""Independent Activity extensions. Register modules at application composition."""

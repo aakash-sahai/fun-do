@@ -1,1 +1,1 @@
-"""Subject and challenge-type modules. Registry and authoring arrive in M8.2."""
+"""Shared challenge types and subject registrations. Authoring arrives in M8.2c."""
