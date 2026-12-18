@@ -26,7 +26,7 @@ def _unavailable(message):
     return pn.pane.Markdown(message, sizing_mode="stretch_width")
 
 
-def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None, audit=None, authorize=None, registry=None, roster=None):
+def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None, audit=None, authorize=None, registry=None, roster=None, content=None):
     configuration = _unavailable("Display profiles · Audit archive · Settings")
     if authenticated and audit is not None and authorize is not None:
         open_archive = pn.widgets.Button(name="Audit archive", sizing_mode="stretch_width")
@@ -38,6 +38,9 @@ def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=
     if authenticated and roster is not None and authorize is not None:
         open_roster = pn.widgets.Button(name="Roster management", sizing_mode="stretch_width")
         planning = pn.Column(_unavailable("Session plans · Content"), open_roster)
+    if authenticated and content is not None and authorize is not None:
+        open_content = pn.widgets.Button(name="Challenge catalog", sizing_mode="stretch_width")
+        planning = pn.Column(planning, open_content)
     navigation = pn.Accordion(
         ("Planning", planning),
         ("Configuration", configuration),
@@ -97,6 +100,27 @@ def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=
 
         open_roster.on_click(show_roster)
         roster_back.on_click(exit_roster)
+    if authenticated and content is not None and authorize is not None:
+        from fundo.ui.challenge_catalog import build_challenge_catalog
+        from fundo.services.auth import AuthenticationError
+        content_back = pn.widgets.Button(name="Back to classroom", width=175)
+
+        def show_content(event):
+            try:
+                authorize()
+                main.objects = [content_back, build_challenge_catalog(content, connection_id)]
+            except AuthenticationError:
+                main.objects = [pn.pane.Markdown("**Admin access ended.**")]
+
+        def exit_content(event):
+            try:
+                authorize()
+                main.objects = [tabs]
+            except AuthenticationError:
+                main.objects = [pn.pane.Markdown("**Admin access ended.**")]
+
+        open_content.on_click(show_content)
+        content_back.on_click(exit_content)
     return pn.Column(
         _header("Admin"), _status(status),
         pn.pane.Markdown(

@@ -1,0 +1,79 @@
+{
+  "format": "fundo_bank_v1",
+  "name": "APPC Trig Sample",
+  "items": [
+    {
+      "metadata": {
+        "subject": "appc",
+        "type_ref": {
+          "key": "mcq",
+          "version": "1"
+        },
+        "title": "Unit circle",
+        "tags": [
+          "sample"
+        ],
+        "timer_seconds": 60,
+        "solution_bonus": 3,
+        "explanation_bonus": 2,
+        "participation_points": 1,
+        "formative_points": 1
+      },
+      "payload": {
+        "prompt": "Which coordinate of the unit circle equals sin θ?",
+        "options": [
+          "x",
+          "y",
+          "radius"
+        ],
+        "correct_index": 1,
+        "exemplar": "The y-coordinate is sin θ."
+      }
+    },
+    {
+      "metadata": {
+        "subject": "appc",
+        "type_ref": {
+          "key": "frq",
+          "version": "1"
+        },
+        "title": "Explain the sign",
+        "tags": [
+          "sample"
+        ],
+        "timer_seconds": 60,
+        "solution_bonus": 3,
+        "explanation_bonus": 2,
+        "participation_points": 1,
+        "formative_points": 1
+      },
+      "payload": {
+        "prompt": "Explain why cosine is negative in quadrant II.",
+        "exemplar": "Cosine is the x-coordinate of the unit circle; x is negative in quadrant II."
+      }
+    },
+    {
+      "metadata": {
+        "subject": "general",
+        "type_ref": {
+          "key": "prompt",
+          "version": "1"
+        },
+        "title": "Think-pair-share",
+        "tags": [
+          "sample"
+        ],
+        "timer_seconds": 60,
+        "solution_bonus": 3,
+        "explanation_bonus": 2,
+        "participation_points": 1,
+        "formative_points": 1
+      },
+      "payload": {
+        "prompt": "Describe one useful strategy for checking your answer.",
+        "exemplar": "Compare with a graph, estimate, or use an independent calculation."
+      }
+    }
+  ],
+  "assets": {}
+}

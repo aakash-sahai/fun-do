@@ -19,7 +19,7 @@ def build_routes(db_path: Path):
     }
 
 
-def build_secured_apps(status, auth, connections, audit=None, modules=None, roster=None):
+def build_secured_apps(status, auth, connections, audit=None, modules=None, roster=None, content=None):
     """Bind each Bokeh document to authenticated server-owned context."""
     import panel as pn
     from bokeh.application.handlers.handler import Handler
@@ -53,7 +53,7 @@ def build_secured_apps(status, auth, connections, audit=None, modules=None, rost
                 connections.require_admin(connection.id)
                 authorize = lambda: connections.require_admin(connection.id)
                 shell = admin_shell(status, authenticated=True, connection_id=connection.id, audit=audit, authorize=authorize,
-                                    registry=modules.registry if modules else None, roster=roster)
+                                    registry=modules.registry if modules else None, roster=roster, content=content)
                 audit_notice = pn.pane.Markdown("", sizing_mode="stretch_width", visible=False,
                                                 styles={"background": "#fff3d4", "color": "#684500", "padding": "8px"})
                 result = pn.Column(audit_notice, shell, sizing_mode="stretch_width")
@@ -113,6 +113,8 @@ def serve(db_path: Path = DEFAULT_DB, port: int = 5006, *, audit_dir=None):
     from fundo.services.connections import ConnectionRegistry
     from fundo.services.modules import build_module_services
     from fundo.services.roster import RosterService
+    from fundo.challenges.shared import register_shared_challenges
+    from fundo.services.challenge_catalog import ChallengeCatalog
     from fundo.ui.auth_pages import COOKIE, make_auth_provider
     import panel as pn
 
@@ -124,9 +126,10 @@ def serve(db_path: Path = DEFAULT_DB, port: int = 5006, *, audit_dir=None):
             raise DatabaseError("Teacher password not configured. Run set-admin-password first.")
         connections = ConnectionRegistry(auth)
         pn.extension()
-        modules = build_module_services(db, connections, audit)
+        modules = build_module_services(db, connections, audit, register_shared_challenges)
         roster = RosterService(db, connections, audit)
-        apps = build_secured_apps(status, auth, connections, audit, modules, roster)
+        content = ChallengeCatalog(db, modules.registry, connections, audit)
+        apps = build_secured_apps(status, auth, connections, audit, modules, roster, content)
         # Localhost-only until LAN security and connectivity acceptance.
         pn.serve(
             apps, address="127.0.0.1", port=port, show=False,

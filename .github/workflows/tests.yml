@@ -30,7 +30,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements-dev.txt "panel==1.5.5" "bokeh==3.6.3"
-      - run: python -m pytest -v tests/test_fundo_foundation.py tests/test_fundo_auth.py tests/test_fundo_audit.py tests/test_fundo_modules.py tests/test_fundo_roster.py
+      - run: python -m pytest -v tests/test_fundo_foundation.py tests/test_fundo_auth.py tests/test_fundo_audit.py tests/test_fundo_modules.py tests/test_fundo_roster.py tests/test_fundo_content.py
   legacy-local-environment:
     # Check the older local Anaconda stack separately; declared dependencies
     # and normal current-version CI remain unchanged.
@@ -44,5 +44,5 @@ jobs:
       - run: >-
           python -m pip install
           "panel==1.4.4" "bokeh==3.4.1" "param==2.1.0" "pytest==7.4.4"
-          "SQLAlchemy>=2,<3" "pandas>=2,<3" "openpyxl>=3.1,<4"
+          "SQLAlchemy>=2,<3" "pandas>=2,<3" "openpyxl>=3.1,<4" "Pillow>=10,<14"
       - run: python -m pytest -v

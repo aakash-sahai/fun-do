@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from fundo.database.models import Base
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 APPLICATION_ID = 0x46554E44  # FUND
 DEFAULT_DB = Path("data/fun-do.db")
 
@@ -37,7 +37,7 @@ def verify_database(path: Path | str) -> int:
             if version != SCHEMA_VERSION:
                 raise DatabaseError(
                     f"Unsupported Fun-Do schema {version}; expected {SCHEMA_VERSION}. "
-                    "For schema 1, stop the server and run upgrade-db; no automatic upgrades."
+                    "For Fun-Do schema 1 or 2, stop the server and run upgrade-db; no automatic upgrades."
                 )
             tables = {row[0] for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -92,6 +92,9 @@ def initialize_database(path: Path | str = DEFAULT_DB) -> bool:
             # Explicit BEGIN makes the SQLite DDL and schema markers atomic.
             conn.exec_driver_sql("BEGIN IMMEDIATE")
             Base.metadata.create_all(conn)
+            from fundo.database.content_constraints import CONTENT_TRIGGERS
+            for ddl in CONTENT_TRIGGERS:
+                conn.exec_driver_sql(ddl)
             conn.exec_driver_sql(f"PRAGMA application_id={APPLICATION_ID}")
             conn.exec_driver_sql(f"PRAGMA user_version={SCHEMA_VERSION}")
     except Exception as exc:
