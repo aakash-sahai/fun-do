@@ -26,10 +26,14 @@ def _unavailable(message):
     return pn.pane.Markdown(message, sizing_mode="stretch_width")
 
 
-def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None):
+def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None, audit=None, authorize=None):
+    configuration = _unavailable("Display profiles · Audit archive · Settings")
+    if authenticated and audit is not None and authorize is not None:
+        open_archive = pn.widgets.Button(name="Audit archive", sizing_mode="stretch_width")
+        configuration = pn.Column(_unavailable("Display profiles · Settings"), open_archive)
     navigation = pn.Accordion(
         ("Planning", _unavailable("Session plans · Classrooms · Content")),
-        ("Configuration", _unavailable("Display profiles · Audit archive · Settings")),
+        ("Configuration", configuration),
         active=[],
         width=245,
     )
@@ -41,13 +45,37 @@ def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=
         dynamic=True,
         sizing_mode="stretch_width",
     )
+    main = pn.Column(tabs, sizing_mode="stretch_width")
+    if authenticated and audit is not None and authorize is not None:
+        from fundo.ui.audit_viewer import build_audit_viewer
+        from fundo.services.auth import AuthenticationError
+        back = pn.widgets.Button(name="Back to classroom", width=175)
+
+        def show_archive(event):
+            try:
+                authorize()
+            except AuthenticationError:
+                main.objects = [pn.pane.Markdown("**Admin access ended.**")]
+                return
+            main.objects = [back, build_audit_viewer(audit.store, authorize)]
+
+        def show_classroom(event):
+            try:
+                authorize()
+            except AuthenticationError:
+                main.objects = [pn.pane.Markdown("**Admin access ended.**")]
+                return
+            main.objects = [tabs]
+
+        open_archive.on_click(show_archive)
+        back.on_click(show_classroom)
     return pn.Column(
         _header("Admin"), _status(status),
         pn.pane.Markdown(
             f"**Teacher signed in** · Connection {connection_id[:8]} · [Sign out](/logout)"
             if authenticated else "Local preview — teacher sign-in required on the server."
         ),
-        pn.Row(navigation, tabs, sizing_mode="stretch_width"),
+        pn.Row(navigation, main, sizing_mode="stretch_width"),
         pn.pane.Markdown("[Open Live](/live) · [Open Student](/student)"),
         sizing_mode="stretch_width",
     )

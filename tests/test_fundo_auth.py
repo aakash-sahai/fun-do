@@ -238,6 +238,15 @@ def test_http_and_websocket_authentication(auth_db, tmp_path):
                 assert a.get(base + "/admin", allow_redirects=False, timeout=5).status_code == 302
 
             asyncio.run(exercise())
+            from fundo.services.audit import AuditStore, audit_directory
+            audit = AuditStore(audit_directory(auth_db.path))
+            records = [record for name in audit.list_archives()
+                       for record in audit.read_archive(name).records]
+            assert [record["event_type"] for record in records] == [
+                "auth.login_rejected", "auth.login_succeeded", "auth.login_succeeded", "auth.grant_revoked",
+            ]
+            assert PASSWORD not in json.dumps(records)
+            assert b.cookies["fundo_admin"] not in json.dumps(records)
         finally:
             server.terminate()
             try:

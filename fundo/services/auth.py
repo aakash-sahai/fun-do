@@ -45,7 +45,7 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-def set_admin_password(db: Database, password: str, *, reset=False):
+def set_admin_password(db: Database, password: str, *, reset=False, audit=None):
     encoded = hash_password(password)
     with db.transaction() as tx:
         principal = tx.scalar(select(Principal).where(Principal.role == Role.ADMIN))
@@ -66,7 +66,13 @@ def set_admin_password(db: Database, password: str, *, reset=False):
             credential.password_hash = encoded
             credential.updated_at = utc_now()
         principal.active = True
-        return principal.id
+        principal_id = principal.id
+    # Append only after the database transaction committed. Never log the hash.
+    if audit is not None:
+        audit.record("auth.password_reset" if reset else "auth.password_configured",
+                     actor_role="SYSTEM", subject_id=principal_id,
+                     origin="CLI", before={"configured": bool(reset)}, after={"configured": True})
+    return principal_id
 
 
 @dataclass(frozen=True)
@@ -88,9 +94,10 @@ def _digest(value: str) -> str:
 
 
 class AuthService:
-    def __init__(self, db: Database, *, clock=monotonic):
+    def __init__(self, db: Database, *, clock=monotonic, audit=None):
         self._db = db
         self._clock = clock
+        self._audit = audit
         self._lock = threading.RLock()
         self._by_id: dict[str, _Record] = {}
         self._by_digest: dict[str, str] = {}
@@ -119,6 +126,9 @@ class AuthService:
                 if self._failures >= 5:
                     self._retry_at = self._clock() + 30
                     self._failures = 0
+                if self._audit is not None:
+                    self._audit.record("auth.login_rejected", actor_role="ANONYMOUS", origin="HTTP",
+                                       after={"throttled": self._clock() < self._retry_at})
                 raise AuthenticationError("Invalid password.")
             self._failures = 0
             token = secrets.token_urlsafe(32)
@@ -126,6 +136,9 @@ class AuthService:
             record = _Record(grant, _digest(token), _digest(credential[1]))
             self._by_id[grant.id] = record
             self._by_digest[record.token_digest] = grant.id
+            if self._audit is not None:
+                self._audit.record("auth.login_succeeded", actor_id=grant.principal_id, actor_role="ADMIN",
+                                   subject_id=grant.principal_id, origin="HTTP", after={"authenticated": True})
             return token, grant
 
     def resolve_token(self, token: str | None) -> Grant | None:
@@ -145,12 +158,21 @@ class AuthService:
             if current is None or current[0] != record.grant.principal_id or not hmac.compare_digest(
                 record.credential_fingerprint, _digest(current[1])
             ):
-                self.revoke(grant_id)
+                self.revoke(grant_id, reason="credential_changed")
                 return None
             return record.grant
 
-    def revoke(self, grant_id: str):
+    def revoke(self, grant_id: str, *, reason="explicit"):
         with self._lock:
             record = self._by_id.pop(grant_id, None)
             if record is not None:
                 self._by_digest.pop(record.token_digest, None)
+                if self._audit is not None:
+                    # Only known non-secret reason codes are logged.
+                    reason = reason if reason in {"logout", "relogin", "credential_changed", "explicit"} else "explicit"
+                    self._audit.record("auth.grant_revoked",
+                                       actor_id=record.grant.principal_id if reason != "credential_changed" else None,
+                                       actor_role="ADMIN" if reason != "credential_changed" else "SYSTEM",
+                                       subject_id=record.grant.principal_id,
+                                       origin="HTTP" if reason in {"logout", "relogin"} else "SYSTEM",
+                                       before={"authenticated": True}, after={"authenticated": False, "reason": reason})
