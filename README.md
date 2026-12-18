@@ -1,6 +1,6 @@
 # Fun-Do (M8 development)
 
-The new Fun-Do runtime is being built separately from the accepted Truth or Dare application. For M8.1a setup, fresh database commands, and smoke acceptance, see [Fun-Do foundation](docs/M8.1a_Foundation.md). The instructions below describe the unchanged legacy runtime; do not use the Fun-Do database with it.
+The new Fun-Do runtime is being built separately from the accepted Truth or Dare application. For current M8.1b setup, teacher passwords, and acceptance, see [Authentication and Connections](docs/M8.1b_Authentication_and_Connections.md). The [M8.1a foundation](docs/M8.1a_Foundation.md) is accepted. The instructions below describe the unchanged legacy runtime; do not use the Fun-Do database with it.
 
 ---
 

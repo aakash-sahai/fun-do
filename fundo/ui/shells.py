@@ -1,4 +1,4 @@
-"""Minimal role-specific UI shells for M8.1a, not an authenticated deployment."""
+"""Minimal role-specific UI shells with a protected Admin view."""
 
 import panel as pn
 
@@ -26,7 +26,7 @@ def _unavailable(message):
     return pn.pane.Markdown(message, sizing_mode="stretch_width")
 
 
-def admin_shell(status: FoundationStatus):
+def admin_shell(status: FoundationStatus, *, authenticated=False, connection_id=None):
     navigation = pn.Accordion(
         ("Planning", _unavailable("Session plans · Classrooms · Content")),
         ("Configuration", _unavailable("Display profiles · Audit archive · Settings")),
@@ -43,7 +43,10 @@ def admin_shell(status: FoundationStatus):
     )
     return pn.Column(
         _header("Admin"), _status(status),
-        pn.pane.Markdown("Local development shell — no authentication or classroom controls yet."),
+        pn.pane.Markdown(
+            f"**Teacher signed in** · Connection {connection_id[:8]} · [Sign out](/logout)"
+            if authenticated else "Local preview — teacher sign-in required on the server."
+        ),
         pn.Row(navigation, tabs, sizing_mode="stretch_width"),
         pn.pane.Markdown("[Open Live](/live) · [Open Student](/student)"),
         sizing_mode="stretch_width",

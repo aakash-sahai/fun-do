@@ -1,17 +1,17 @@
 """Composition root for the Fun-Do runtime. Legacy app.py remains separate."""
 
 from pathlib import Path
+import secrets
 
-from fundo.database.store import DEFAULT_DB
+from fundo.database.store import DEFAULT_DB, Database, DatabaseError
 from fundo.services.foundation import get_foundation_status
 
 
 def build_routes(db_path: Path):
-    # Database validation precedes importing or starting UI machinery.
+    """Pure shell factories for preview/unit tests, not an HTTP server."""
     status = get_foundation_status(db_path)
     from fundo.ui.shells import admin_shell, live_shell, student_shell
 
-    # Factories allocate independent Panel widgets for each browser connection.
     return {
         "admin": lambda: admin_shell(status),
         "live": lambda: live_shell(status),
@@ -19,11 +19,100 @@ def build_routes(db_path: Path):
     }
 
 
+def build_secured_apps(status, auth, connections):
+    """Bind each Bokeh document to authenticated server-owned context."""
+    import panel as pn
+    from bokeh.application.handlers.handler import Handler
+    from panel.io.server import build_applications
+    from fundo.services.auth import AuthenticationError
+    from fundo.services.connections import Surface
+    from fundo.ui.auth_pages import CLAIM, grant_from_request
+    from fundo.ui.shells import admin_shell, live_shell, student_shell
+
+    def factory(surface):
+        def view():
+            doc = pn.state.curdoc
+            session_context = doc.session_context if doc else None
+            claim = session_context.token_payload.get(CLAIM) if session_context else None
+            if not isinstance(claim, dict) or claim.get("app") != "/" + surface.value:
+                return pn.pane.Markdown("Access denied. Open the application from its own URL.")
+            grant_id = claim.get("grant_id")
+            grant = auth.resolve_grant(grant_id) if surface == Surface.ADMIN and grant_id else None
+            try:
+                connection = connections.open(surface, grant)
+            except AuthenticationError:
+                return pn.pane.Markdown("Access ended. [Sign in](/login).")
+
+            def cleanup(session_context):
+                connections.close(connection.id)
+
+            doc.on_session_destroyed(cleanup)
+            if surface == Surface.ADMIN:
+                # These shell operations are read-only. Every future privileged
+                # command must use this same authorization boundary.
+                connections.require_admin(connection.id)
+                shell = admin_shell(status, authenticated=True, connection_id=connection.id)
+                result = pn.Column(shell, sizing_mode="stretch_width")
+
+                def check_access():
+                    try:
+                        connections.require_admin(connection.id)
+                    except AuthenticationError:
+                        result.objects = [pn.pane.Markdown("## Admin access ended. [Sign in again](/login).")]
+                        doc.remove_periodic_callback(callback)
+
+                callback = doc.add_periodic_callback(check_access, 2000)
+                return result
+            if surface == Surface.LIVE:
+                return live_shell(status)
+            return student_shell(status)
+        return view
+
+    class RequestClaim(Handler):
+        def __init__(self, surface):
+            super().__init__()
+            self.surface = surface
+
+        def process_request(self, request):
+            grant = grant_from_request(auth, request) if self.surface == Surface.ADMIN else None
+            return {CLAIM: {"app": "/" + self.surface.value, "grant_id": grant.id if grant else None}}
+
+        def modify_document(self, doc):
+            pass
+
+    apps = build_applications({surface.value: factory(surface) for surface in Surface}, title="Fun-Do")
+    for surface in Surface:
+        apps["/" + surface.value].add(RequestClaim(surface))
+    return apps
+
+
 def serve(db_path: Path = DEFAULT_DB, port: int = 5006):
-    routes = build_routes(db_path)
+    status = get_foundation_status(db_path)
+    from fundo.services.auth import AuthService
+    from fundo.services.connections import ConnectionRegistry
+    from fundo.ui.auth_pages import COOKIE, make_auth_provider
     import panel as pn
 
-    pn.extension()
-    # No LAN bind or real student access before authentication and policy review.
-    pn.serve(routes, address="127.0.0.1", port=port, show=False,
-             title="Fun-Do", autoreload=False)
+    db = Database(db_path)
+    try:
+        auth = AuthService(db)
+        if not auth.is_configured():
+            raise DatabaseError("Teacher password not configured. Run set-admin-password first.")
+        connections = ConnectionRegistry(auth)
+        pn.extension()
+        apps = build_secured_apps(status, auth, connections)
+        # Localhost-only until LAN security and connectivity acceptance.
+        pn.serve(
+            apps, address="127.0.0.1", port=port, show=False,
+            title="Fun-Do", autoreload=False,
+            auth_provider=make_auth_provider(auth, port),
+            cookie_secret=secrets.token_urlsafe(32),
+            secret_key=secrets.token_bytes(32), sign_sessions=True,
+            xsrf_cookies=True, exclude_cookies=[COOKIE, "_xsrf"],
+            include_headers=["User-Agent"],
+            websocket_origin=[f"127.0.0.1:{port}", f"localhost:{port}"],
+            check_unused_sessions_milliseconds=5000,
+            unused_session_lifetime_milliseconds=10000,
+        )
+    finally:
+        db.close()
